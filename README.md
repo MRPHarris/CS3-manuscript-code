@@ -12,6 +12,9 @@ spectroscopy*.
 <img src="images/AA S4 CS3 Demonstration_v9.png" height="400px" />
 </p>
 
+If you use this code, please cite the above manuscript if and when
+published.
+
 ### Using this repository
 
 You will first need to install R (e.g., for windows:
