@@ -15,6 +15,9 @@ spectroscopy*.
 If you use this code, please cite the above manuscript if and when
 published.
 
+The R package associated with the paper can be found at this link:
+<https://github.com/MRPHarris/CS3>
+
 ### Using this repository
 
 You will first need to install R (e.g., for windows:
@@ -40,3 +43,25 @@ To use the code in this repo, follow the steps below.
 
 Any questions or issues, feel free to email Matt at
 <matt.harris@earthsciences.nz>
+
+### A note on code from Murphy (2011) for gradient peak detection
+
+RamanIntegrationRange originally mentioned in this paper: Murphy, K. R.:
+A Note on Determining the Extent of the Water Raman Peak in Fluorescence
+Spectroscopy, Appl. Spectrosc., 65(2), 233-236, <doi:10.1366/10-06136>,
+2011.
+
+Subsequently, the function was integrated into the drEEM toolbox:
+Murphy, K. R., Stedmon, C. A., Graeber, D. and Bro, R.: Fluorescence
+spectroscopy and multi-way techniques. PARAFAC, Anal. Methods, 5,
+6557-6566, 2013.
+
+The function was then extracted from drEEM in MATLAB using \<open
+RamanIntegrationRange.m\>. Code was then ported to R, using equivalent
+commands. e.g. forecast::ma() instead of smooth(). Where it was
+possible, functions that preserved the ‘style’ of the code were used.
+E.g. discrete numerical gradient with `pracma::gradient()`. The internal
+(non-exported) equivalent function built into the CS3 package,
+`get_gradient_vals`, can be found at
+`functions/CS3-package-functions/gradient_helper_functions.R`, and is
+responsible for discrete gradient data generation.
