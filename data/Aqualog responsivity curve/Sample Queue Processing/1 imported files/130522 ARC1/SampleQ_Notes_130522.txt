@@ -1,0 +1,16 @@
+SampleQ Information
+
+Core: Vial test runs - 'ambient' 24C, dark
+
+Date: 13/05/22
+
+Samples: Aqualog responsitvity curve tryptophan measurements (Lot 1)
+
+Calibration Details
+
+RamanPeak 397.5
+SNR 44212
+RHIGH2px1s 182.14934
+RSUAdjust2px 2241.85595
+QHIGH2px 4390.33325
+QSUAdjust2px 43087.87346

@@ -1,0 +1,13 @@
+﻿Order,Remaining,SampleQ_Name,Real_Name,Type,Checklist,Dilution_Factor,Notes
+1,11,ARC1_001Blank,mq_sqblank_130522a,sqblank,x,,
+2,10,ARC1_001Sample0001,mqblank_130522a,mqblank,x,,
+3,9,ARC1_001Sample0002,mqblank_130522b,mqblank,x,,
+4,8,ARC1_001Sample0003,ARC1_03_1PPM,sample,x,,
+5,7,ARC1_001Sample0004,ARC1_04_100PPB,sample,x,,
+6,6,ARC1_001Sample0005,ARC1_05_10PPB,sample,x,,
+7,5,ARC1_001Sample0006,ARC1_06_1PPB,sample,x,,
+8,4,ARC1_001Sample0007,ARC1_07_100PPT,sample,x,,
+9,3,ARC1_001Sample0008,ARC1_08_10PPT,sample,x,,
+10,2,ARC1_001Sample0009,ARC1_09_1PPT,sample,x,,
+11,1,ARC1_001Sample0010,ILSMBT_130522a,standard,x,,
+12,0,ARC1_001Sample0011,mqblank_130522c,mqblank,x,,

@@ -1,0 +1,1836 @@
+---
+title: "Figures for CS3 Manuscript"
+output: word_document
+fontsize: 11pt
+---
+
+CS3 Manuscript: Figures and code
+
+Render this file in Rstudio to produce a word document containing all figures for the CS3 manuscript. Captions in this document are preliminary placeholders and may be different to those in the manuscript.
+
+All figures are subsequently resized within MS word to match the dimensions listed in their notebook chunks.
+
+```{r setup, echo = FALSE, messages = FALSE, results = 'hide'}
+## SETUP CHUNK
+
+##### Packages and dependencies #####
+
+### Packages
+## Packages are loaded en-masse with pacman::p_load. It is usually best to install them all (including pacman) 
+## individually.
+
+## Install pacakges related to installs.
+# install.packages('pacman')
+# install.packages('pak')
+
+## Github dependencies
+## This .Rmd file relies on one github package: eemUtils.
+## Functions from the CS3 package are bundled internally (functions/CS3-package-functions/).
+## If a package is on github and not CRAN, the following lines can be use to unload, uninstall, and install these packages.
+# detach(package:eemUtils, unload = TRUE)
+# installr::uninstall.packages("eemUtils")
+# pak::pak("MRPHarris/eemUtils")
+
+## Just install line (unhash at first use)
+# pak::pak("MRPHarris/eemUtils")
+
+## Load all required packages
+library(pacman)
+pacman::p_load(staRdom,eemR,EEM,eemUtils,multiway, gtools,
+               tidyverse,svMisc,data.table,readxl,forecast, signal,rlist,
+               gridExtra,RColorBrewer,cowplot, egg, ggpmisc, ggforce, ggExtra, viridis, here)
+
+##### Directories #####
+
+## Set directories
+# Project directory 
+proj_dir <- paste0(here::here(),"/") # This is the location where the project .zip archive was unzipped. All sub-directories will stem from this one. 
+# sub-directories
+data_dir <- paste0(proj_dir, "data/")
+img_dir_prelim <- paste0(proj_dir,"images/")
+PARAFAC_dir <- paste0(data_dir,"PARAFAC data files/")
+CS3_dir <- paste0(data_dir,"CS3 data files/")
+
+# Aqualog Responsivity curve for TRP dilution data
+ARC_dir <- paste0(data_dir,"Aqualog responsivity curve/")
+ARC_SQ_dir <- paste0(ARC_dir,"Sample Queue Processing/")
+ARC_PARAFAC_dir <- paste0(ARC_dir,"PARAFAC/")
+
+## Set chunk options
+# knitr::opts_chunk$set(fig.align = 'center')
+
+##### Functions and data from the CS3 package #####
+
+## To avoid faff, I've just grabbed all the functions (exported and non-exported) from the CS3 so that 
+## the manuscript figures can be reproduced independently of it. 
+fnfiles <- list.files(paste0(proj_dir,"functions/CS3-package-functions/"), full.names = TRUE)
+invisible(lapply(fnfiles, source))
+
+##### Functions for this manuscirpt #####
+
+# Various functions written for this manuscript.
+fnfile <- paste0(proj_dir,"functions/manuscript-functions/","CS3_paper_functions.R")
+source(fnfile)
+
+##### Plotting themes #####
+
+# Global thematic elements used to keep ggplots consistent throughout.
+
+## Plotting global themes. Can be overwritten on a per-plot basis.
+themefile <- paste0(proj_dir,"themes/","CS3_manuscript_themes.R")
+source(themefile)
+
+##### Datasets #####
+
+## PARAFAC datasets 
+# Non-normalised Bro amino acid data; BAA
+pf_bro_4C <- readRDS(file = paste0(PARAFAC_dir,"pf_bro_4C.rds"))
+# Bro raw (no scatter excision)
+pf_bro_4C_raw <- readRDS(file = paste0(PARAFAC_dir,"pf_bro_4C_raw.rds"))
+# TRP-DS1: Tryptophan dilution series using a typical water quality method (1 second integration, 239:500 nm excitation, medium gain, etc.)
+pf_ARC1_final_RU_2C <- readRDS(file = paste0(ARC_PARAFAC_dir,"pf_ARC1_final_RU_2C.rds"))
+
+## EEM datasets
+# BAA 
+bro_amino_acids <- eemR::eem_read(file = paste0(data_dir,"Bro amino acids/converted CSV files/"),import_function = eem_csv)
+# TRP-DS1
+ARC1_eems_RU <- eemR::eem_read(paste0(ARC_dir,"EEMs post processing/ARC1 csvs/"), import_function = eem_csv)
+
+## PESSC data.
+# BAA: one-through-six component PARAFAC models.
+bro_all_PESSC <- readRDS(file = paste0(CS3_dir,"bro_all_PESSC.rds"))
+# ARC: one component model.
+ARC1_PESSC_RU <- readRDS(file = paste0(CS3_dir,"ARC1_PESSC_RU.rds")) %>%
+  mutate(index = row_number())
+
+## PESSC totals
+# Just the ARC data.
+# With LoQ parsing:
+ARC1_PESSC_combscores_LoQ <- combined_pessc_scores(ARC1_PESSC_RU, LoQ_threshold = T)
+# Without LoQ parsing:
+ARC1_PESSC_combscores <- combined_pessc_scores(ARC1_PESSC_RU, LoQ_threshold = F)
+
+## Color scale used for EEMs
+# Greyscale
+grscale <- colorRampPalette(c("grey11","white"))
+grscale_bar <- colorRampPalette(c("grey1","grey80"))
+# Viridis
+
+# table of default savizky golay smoothing terms from the CS3 package. Following Wunsch et al. (2019).
+load(file = paste0(data_dir,"SG-terms/sg_terms_deftab.rda"))
+
+```
+
+Code block 1: process and prepare tryptophan dilution series data
+
+```{r codeblock1, echo=FALSE, message=FALSE, results='hide', warning = FALSE, fig.align = "left", fig.height = 4.5, fig.width = 14, units = cm}
+
+# Section notes
+# This block shows the raw data processing used to correct the EEMs used in the manuscript (scatter removal, etc.)
+# It's all hashed out and the processed data is included - but the entire pathway can be repeated by un-hashing the code below and re-running this block.
+
+### SampleQueue processing for ARC 
+# This section shows all the processing for the tryptophan dilution series ("Aqualog Responsivity Curve" or ARC). It's referred to as TRP-DS throughout the paper (confusing, I know. I just love acronyms, I guess).
+# The dilutions series consists of a simple order-of-magnitude parts-per dilution series of L-Tryptophan.
+# Generating this data from scratch requires the SampleQueue package https://www.github.com/MRPHarris/SampleQueue
+
+# pak::pak("MRPHarris/SampleQueue")
+
+# ## create folders
+# SampleQueue::create_queue_folders(parent_directory = ARC_SQ_dir,
+#                                   type = 'export')
+# ## SQ specific dirs
+# import_dir <- paste0(ARC_SQ_dir,"1 imported files/")
+# export_dir <- paste0(ARC_SQ_dir,"2 exported files/")
+# run_sheet_dir <- paste0(ARC_SQ_dir,"run sheets/")
+# ## folders and run sheets to be processed. 
+# sample_folders <- get_names(import_dir,type = "folders")
+# run_sheets <- get_names(run_sheet_dir)
+# run_sheets_short <- trim_path(run_sheets)
+# 
+# ## Processing loop for each folder run sheet pair
+# it_list <- vector("list", length(sample_folders))
+# for(i in seq_along(it_list)){
+#   # it-specific vars
+#   #Sys.sleep(3)
+#   message("ITERATION ",i)
+#   folder_it <- sample_folders[i]
+#   message("Commencing processing for folder [",trim_path(folder_it),"]")
+#   # folder and run sheet matching
+#   run_sheet_name_target = trim_path(paste0(folder_it," run sheet.csv"))
+#   run_sheet_name_target_short = trim_path(paste0(folder_it," run sheet.csv"))
+#   run_sheet_match = run_sheets[which(str_detect(run_sheets_short,run_sheet_name_target_short) == TRUE)]
+#   # params for psq
+#   folder = folder_it
+#   run_date = compact_date_present(trim_path(run_sheet_match))
+#   run_sheet = read.csv(run_sheet_match,header = TRUE)
+#   writeover = TRUE
+#   mqblank_subtraction = TRUE
+#   Dryrun = FALSE
+#   # processing
+#   process_sample_queue(folder = folder,
+#                        export_dir = export_dir,
+#                        run_date = run_date,
+#                        run_sheet = run_sheet,
+#                        write_over = writeover,
+#                        mqblank_sub = TRUE,
+#                        dilution_process = TRUE,
+#                        neg_to_0 = TRUE,
+#                        dry_run = Dryrun)
+# }
+# 
+# ### EEM data processing
+# 
+# ## Load EEMs
+# ARC_all_EEMs <- eemR::eem_read(paste0(ARC_SQ_dir,"2 exported files/samples/updated PEM/"),
+#                                recursive = FALSE,
+#                                import_function = eem_csv)
+# ARC1_EEMs <- ARC_all_EEMs[grep('ARC1',eem_names(ARC_all_EEMs))] %>% 'class<-'('eemlist')
+# 
+# ## ARC1
+# # Pass scatter coordinates to eem_setNA_mod()
+# # Scatter identified using eemUtils::plot_eem_3D() for each sample.
+# interp = FALSE
+# ARC1_eems_desct <- ARC1_EEMs %>%
+#   eem_setNA_mod(sample = 2, ex = 266:266, em = 440:448, interpolate = interp) %>%
+#   eem_setNA_mod(sample = 5, ex = 440:440, em = 440:670, interpolate = interp) %>%
+#   eem_setNA_mod(sample = 6, ex = 296:296, em = 762:770, interpolate = interp) %>%
+#   eem_setNA_mod(sample = 6, ex = 359:359, em = 610:630, interpolate = interp)
+# 
+# ## Interpolate scatter for each list.
+# # identify number of CPU cores for interp calculation.
+# cores <- detectCores(logical = FALSE)
+# # Conduct interpolation. Uses spline interpolation via mba.points. Check ?mba.points for info.
+# ARC1_eems_desct2 <- staRdom::eem_interp(ARC1_eems_desct, type = 1, extend = FALSE, cores = cores)
+# 
+# ## Rayleigh mask with missing values
+# # Determine scatter regions
+# width_o1 <- 10
+# width_o2 <- 20 # probably overkill but well out of the way so can expand the 2nd order line just to be safe.
+# scatter <- c(FALSE, FALSE, FALSE, TRUE)
+# scatter_width <- c(0,0,0,width_o2)
+# # Apply scatter removal
+# ARC1_eems_masked <- ARC1_eems_desct2 %>%
+#   eem_rem_scat(remove_scatter = scatter, remove_scatter_width = scatter_width) %>%
+#   eem_remove_scattering_mod(type = "rayleigh", order = 1, width = width_o1) # this second step is included to be absolutely sure that the 1st order line correction does not leave fluorescence at wavelengths where ex > em.
+# 
+# ## Interpolate over rayleigh scatter lines
+# # identify number of CPU cores for interp calculation.
+# cores <- detectCores(logical = FALSE)
+# ## Conduct interpolation. Uses spline interpolation via mba.points. Check ?mba.points for info.
+# ARC1_eems_interp <- staRdom::eem_interp(ARC1_eems_masked, type = 1, extend = FALSE, cores = cores)
+# 
+# ## Trim all eems to 239:398:3 for ex and 250:500 for em.
+# # This essentially gets rid of empty eem-space to lower data size.
+# ARC1_eems_interp <- ARC1_eems_interp %>%
+#   eem_range(ex = c(0,400), em = c(250,500))
+# 
+# ## Normalise 
+# ARC1_eems_norm <- normalise_eemlist(ARC1_eems_interp)
+
+# # Save pngs
+# save_eemlist_pngs(eemlist = ARC1_eems_interp, output_dir = paste0(ARC_dir,"EEMs post processing/ARC1 pngs/"))
+# 
+# Save csvs
+# save_eemlist_csvs(eemlist = ARC1_eems_interp, outputfolder = paste0(ARC_dir,"EEMs post processing/ARC1 csvs/"))
+# save_eemlist_csvs(eemlist = ARC1_eems_norm, outputfolder = paste0(ARC_dir,"EEMs post processing/ARC1 norm csvs/"))
+
+```
+<p style="text-align: center;">
+  Code block (not exported) for parsing and import of data.
+</p>
+
+Code block 2: process and prepare bro amino acid (BAA) data
+
+```{r codeblock2, echo=FALSE, message=FALSE, results='hide', warning = FALSE, fig.align = "left", fig.height = 4.5, fig.width = 14, units = cm}
+
+## Section notes
+## Parsing, processing and correction (scatter interpolation) for the bro amino acid (BAA) data used throughout the manuscript.
+## Un-hash the lines 
+
+## Dataset obtained from: http://models.life.ku.dk/Amino_Acid_fluo
+## The data was originally obtained in a matlab format, necessitating a short stint in matlab to read the data and export each product as a .csv. The matlab script (very short - it is 4 lines of code) is included in Appendix A if you would like to verify this process ('export_bro_archive.m').
+# Ex_axis <- as.numeric(read.csv(file = paste0(data_dir,"Bro amino acids/ExAx.csv"), header = FALSE))
+# Em_axis <- as.numeric(read.csv(file = paste0(data_dir,"Bro amino acids/EmAx.csv"), header = FALSE))
+# baa_data <- t(read.csv(file = paste0(data_dir,"Bro amino acids/X.csv"), header = FALSE))
+# 
+# # Construct initial eemlist (staRdom/eemR/eemUtils compliant). This has no scatter excision.
+# bro_amino_acids_raw <- make_eemlist_BroData(baa_data, Em_axis, Ex_axis)
+# eemUtils::save_eemlist_csvs(bro_amino_acids_raw, outputfolder = paste0(data_dir,"Bro amino acids/converted CSV files raw/"), append_name = "raw")
+# 
+# # 1) Rayleigh re-masking
+# width_o1 <- 15 # slightly different to the TRP series but seemed to be the most appropriate - there is no way to compare the instrument configurations.
+# width_o2 <- 15
+# scatter <- c(FALSE, FALSE, FALSE, TRUE)
+# scatter_width <- c(0,0,0,width_o2)
+# ## Apply scatter removal
+# bro_amino_acids_masked <- bro_amino_acids_raw %>%
+#   eem_rem_scat(remove_scatter = scatter, remove_scatter_width = scatter_width) %>%
+#   eem_remove_scattering_mod(type = "rayleigh", order = 1, width = width_o1)
+# # 2) Interpolate over masking
+# ## identify number of CPU cores for interp calculation.
+# cores <- detectCores(logical = FALSE)
+# # Conduct interpolation. Uses spline interpolation via mba.points. Check ?mba.points for info.
+# bro_amino_acids_interp <- staRdom::eem_interp(bro_amino_acids_masked, type = 1, extend = FALSE, cores = cores)
+# # let's use this.
+# bro_amino_acids <- bro_amino_acids_interp
+# # normalise subset
+# bro_amino_acids_norm <- normalise_eemlist(bro_amino_acids, type = 'max_eem_val')
+# class(bro_amino_acids_norm) <- 'eemlist'
+# 
+# ## Save csvs
+# save_eemlist_csvs(bro_amino_acids, outputfolder = paste0(data_dir,"Bro amino acids/converted CSV files/"))
+# save_eemlist_csvs(bro_amino_acids_norm, outputfolder = paste0(data_dir,"Bro amino acids/converted CSV files normalised/"), append_name = 'norm')
+# 
+# ## Save pngs
+# save_eemlist_pngs(bro_amino_acids, output_dir = paste0(data_dir,"Bro amino acids/EEM pngs/"))
+
+```
+<p style="text-align: center;">
+  Code block (not exported) for parsing and import of data.
+</p>
+
+Code block 3: PARAFAC modelling for both datasets
+
+```{r codeblock3, echo=FALSE, message=FALSE, results='hide', warning = FALSE, fig.align = "left", fig.height = 4.5, fig.width = 14, units = cm}
+
+# Section notes
+# This block generates all PARAFAC data objects used in the paper. 
+
+# ## BRO AMINO ACID DATA
+# # Fetch files
+# bro_amino_acids <- eemR::eem_read(file = paste0(data_dir,"Bro amino acids/converted CSV files/"),
+#                                   import_function = eem_csv)
+# bro_amino_acids_norm <- eemR::eem_read(file = paste0(data_dir,"Bro amino acids/converted CSV files normalised/"),
+#                                        import_function = eem_csv)
+# bro_amino_acids_raw <- eemR::eem_read(file = paste0(data_dir,"Bro amino acids/converted CSV files raw/"),
+#                                        import_function = eem_csv)
+# 
+# ## Make up to a four-component PARAFAC model
+# cores <- detectCores(logical = FALSE)-2 # detect number of CPU cores. Subtract some (or don't!)
+# dim_min_exp = 1 # lowest number of components for model
+# dim_max_exp = 4 # highest number of components for model. Models will for #components in the seq(dim_min,dim_max)
+# nstart_exp = 50 # number of random iterations. Higher = lower chance the model will identify local minima, rather than real signals.
+# maxit_exp = 10000 # maximum iterations
+# ctol_exp = 10^-8  # tolerance
+# nonneg_const = c("nonneg","nonneg","nonneg") # constraints - here set to nonnegativity by default.
+# ## Not normalised
+# pf_bro_4C <- staRdom::eem_parafac(bro_amino_acids,
+#                                   comps = seq(dim_min_exp, dim_max_exp),
+#                                   normalise = FALSE,
+#                                   const = nonneg_const,
+#                                   maxit = maxit_exp,
+#                                   nstart = nstart_exp,
+#                                   ctol = ctol_exp,
+#                                   cores = cores)
+# saveRDS(pf_bro_4C, file = paste0(PARAFAC_dir,"pf_bro_4C.rds"))
+# ## Normalised
+# pf_bro_4C_norm <- staRdom::eem_parafac(bro_amino_acids_norm,
+#                                        comps = seq(dim_min_exp, dim_max_exp),
+#                                        normalise = FALSE,
+#                                        const = nonneg_const,
+#                                        maxit = maxit_exp,
+#                                        nstart = nstart_exp,
+#                                        ctol = ctol_exp,
+#                                        cores = cores)
+# saveRDS(pf_bro_4C_norm, file = paste0(PARAFAC_dir,"pf_bro_4C_norm.rds"))
+# ## Raw (for scatter assessment)
+# pf_bro_4C_raw <- staRdom::eem_parafac(bro_amino_acids_raw,
+#                                        comps = seq(dim_min_exp, dim_max_exp),
+#                                        normalise = FALSE,
+#                                        const = nonneg_const,
+#                                        maxit = maxit_exp,
+#                                        nstart = nstart_exp,
+#                                        ctol = ctol_exp,
+#                                        cores = cores)
+# saveRDS(pf_bro_4C_raw, file = paste0(PARAFAC_dir,"pf_bro_4C_raw.rds"))
+# 
+# ## Generating component EEM plots
+# model_dir <- paste0(PARAFAC_dir,"Comp Plots/pf_bro_4C_viridis/")
+# if(!dir.exists(model_dir)){
+#   dir.create(model_dir)
+# }
+# for(comp in seq_along(pf_bro_4C)){
+#   comp_dir <- paste0(model_dir,"Model",comp,"/")
+#   if(!dir.exists(comp_dir)){
+#     dir.create(comp_dir)
+#   }
+#   comp_it <- pf_bro_4C[[comp]]
+#   eems_it <- extrpf_eems(comp_it)
+#   for(eem in seq_along(eems_it)){
+#     eem_it <- interpolate_eem(eems_it[[eem]])
+#     png(filename = paste0(comp_dir,"pf_bro_4C",comp,"C_","Comp",eem,".png"), units="cm", width=18, height=14, res=300)
+#     print(ggeem2(eem_it, colpal = viridis(n = 12), bin_vals = 'colpal'))
+#     dev.off()
+#     message(comp,"C: Comp.",eem)
+#   }
+# }
+# while (!is.null(dev.list()))  dev.off()
+# 
+# ## Tryptophan series
+# ARC1_EEMs <- eemR::eem_read(file = paste0(data_dir,"Aqualog responsivity curve/EEMs post processing/ARC1 csvs/"),
+#                                   import_function = eem_csv)
+# ARC1_EEMs_norm <- eemR::eem_read(file = paste0(data_dir,"Aqualog responsivity curve/EEMs post processing/ARC1 norm csvs/"),
+#                                        import_function = eem_csv)
+# 
+# ## Make up to a four-component PARAFAC model
+# cores <- detectCores(logical = FALSE)-2 # detect number of CPU cores. Subtract some (or don't!)
+# dim_min_exp = 1 # lowest number of components for model
+# dim_max_exp = 2 # highest number of components for model. Models will for #components in the seq(dim_min,dim_max)
+# nstart_exp = 50 # number of random iterations. Higher = lower chance the model will identify local minima, rather than real signals.
+# maxit_exp = 10000 # maximum iterations
+# ctol_exp = 10^-8  # tolerance
+# nonneg_const = c("nonneg","nonneg","nonneg") # constraints - here set to nonnegativity by default.
+# ## Not normalised
+# pf_ARC1_final_RU_2C <- staRdom::eem_parafac(ARC1_EEMs,
+#                                   comps = seq(dim_min_exp, dim_max_exp),
+#                                   normalise = FALSE,
+#                                   const = nonneg_const,
+#                                   maxit = maxit_exp,
+#                                   nstart = nstart_exp,
+#                                   ctol = ctol_exp,
+#                                   cores = cores)
+# saveRDS(pf_ARC1_final_RU_2C, file = paste0(PARAFAC_dir,"pf_ARC1_final_RU_2C.rds"))
+# ## Normalised
+# pf_ARC1_final_norm_2C <- staRdom::eem_parafac(ARC1_EEMs_norm,
+#                                        comps = seq(dim_min_exp, dim_max_exp),
+#                                        normalise = FALSE,
+#                                        const = nonneg_const,
+#                                        maxit = maxit_exp,
+#                                        nstart = nstart_exp,
+#                                        ctol = ctol_exp,
+#                                        cores = cores)
+# saveRDS(pf_ARC1_final_norm_2C, file = paste0(PARAFAC_dir,"pf_ARC1_final_norm_2C.rds"))
+
+
+```
+<p style="text-align: center;">
+  Code block (not exported) for PARAFAC model generation.
+</p>
+
+Code block 4: CS3 data generation for both datasets
+
+```{r codeblock4, echo=FALSE, message=FALSE, results='hide', warning = FALSE, fig.align = "left", fig.height = 4.5, fig.width = 14, units = cm}
+
+# Section notes
+# This section generates all the Component-versus-sample similarity data objects used throughout the manuscript figures.
+
+# ## BRO AMINO ACID DATA
+# bro_amino_acids <- eemR::eem_read(file = paste0(data_dir,"Bro amino acids/converted CSV files/"),
+#                                   import_function = eem_csv)
+# 
+# # Get PARAFAC models
+# pf_bro_4C <- readRDS(file = paste0(PARAFAC_dir,"pf_bro_4C.rds"))
+# 
+# ## Generate scores for each model. Non-normalised.
+# bro_PESSC_data <- lapply(pf_bro_4C, function(model){
+#   CS3::per_eem_ssc(model, bro_amino_acids, comp = NULL, verbose = T)
+# }) 
+# 
+# # Save it
+# saveRDS(bro_PESSC_data, file = paste0(CS3_dir,"bro_all_PESSC.rds"))
+
+# Read it
+bro_all_PESSC <- readRDS(file = paste0(CS3_dir,"bro_all_PESSC.rds"))
+
+## TRP DILUTION SERIES
+
+## Obtain and trim MQL EEM object.
+# This MDL object was created by combining a large number of milli-q blank EEMs (> 200) from during my PhD.
+# The blanks themselves are not included with the paper, but the method object can be created from an eemlist of blanks with CS3::create_MDL_eem()
+# detection_eems <- eemR::eem_read(file = paste0(data_dir,"MDL and MQL EEM objects/"),
+#                                  import_function = eem_csv)
+# LoQ_EEM_ARC1 <- detection_eems[grep('MQL',eem_names(detection_eems))] %>%
+#   'class<-'('eemlist') %>%
+#   eem_range(ex = c(0,400), em = c(250,500)) %>%
+#   unlist(recursive = F) %>%
+#   'class<-'(c('eem'))
+# 
+# ## Generate CS3 data
+# pf_ARC1_final_RU_2C <- readRDS(file = paste0(PARAFAC_dir,"pf_ARC1_final_RU_2C.rds"))
+# ARC1_PESSC_RU <- CS3::per_eem_ssc(pfmodel = pf_ARC1_final_RU_2C[[1]],
+#                              eemlist = ARC1_eems_RU,
+#                              comp = NULL,
+#                              MQL_eem = LoQ_EEM_ARC1,
+#                              constrain_comparison = TRUE,
+#                              verbose = TRUE)
+# 
+# # Save data
+# saveRDS(ARC1_PESSC_RU[[1]],file = paste0(CS3_dir,"ARC1_PESSC_RU.rds"))
+# Read data
+ARC1_PESSC_RU <- readRDS(file = paste0(CS3_dir,"ARC1_PESSC_RU.rds"))
+
+## Generate totals.
+# With LoQ parsing:
+ARC1_PESSC_combscores_LoQ <- combined_pessc_scores(ARC1_PESSC_RU, LoQ_threshold = T)
+
+# Without LoQ parsing:
+ARC1_PESSC_combscores <- combined_pessc_scores(ARC1_PESSC_RU, LoQ_threshold = F)
+
+```
+<p style="text-align: center;">
+  Code block (not exported) for similarity score data generation. Statistics from the BAA PESSC data object used for table 1.
+</p>
+
+Code block 5: Producing whole-model metrics for table ?2?
+
+```{r codeblock5, echo=FALSE, message=FALSE, results='hide', warning = FALSE, fig.align = "left", fig.height = 4.5, fig.width = 14, units = cm}
+
+# Section notes
+# This section generates all the Component-versus-sample similarity data objects used throughout the manuscript figures.
+
+# ## BRO AMINO ACID DATA
+# bro_amino_acids <- eemR::eem_read(file = paste0(data_dir,"Bro amino acids/converted CSV files/"),
+#                                   import_function = eem_csv)
+# 
+# # Get PARAFAC models
+# pf_bro_4C_RU <- readRDS(file = paste0(PARAFAC_dir,"pf_bro_4C_RU.rds"))
+# 
+# ## Generate scores for each model. Non-normalised.
+# bro_PESSC_data <- lapply(pf_bro_4C_RU, function(model){
+#   CS3::per_eem_ssc(model, bro_amino_acids, comp = NULL, verbose = T)
+# }) 
+# 
+# # Save it
+# saveRDS(bro_PESSC_data, file = paste0(CS3_dir,"bro_all_PESSC.rds"))
+
+# Read in the BAA CS3 data.
+bro_all_PESSC <- readRDS(file = paste0(CS3_dir,"bro_all_PESSC.rds"))
+
+# Add 'LoQ' to the Bro data.
+# Just doing presence/absence here, as no blanks were supplied and thus no method limits (AB, LoD, LoQ) can be calculated.
+# Loop for speed but it's all pretty per-model specific. In each model, the fmax scores were plotted and the presence/absence estimated.
+# In some models this is a bit tricky - for example, Component 1 exhibits a loading of ~88 for sample 2 (which contains no L-Trp), likely a result of 
+# the under-specification. In this case, that sample was included because the model clearly considers the sample as containing something.
+# I am ashamed of how large this function is but oh well
+bro_combined_scores <- vector('list', length = 4)
+for(m in seq_along(bro_all_PESSC)){
+  if(m == 1){
+    # message("1-C")
+    # one-component model
+    m_it <- bro_all_PESSC[[m]]
+    m_it_C1 <- m_it$Comp.1
+    m_it_C1 <- m_it_C1 %>%
+      mutate(above_LoQ = c(1,1,1,1,1))
+    bro_all_PESSC[[m]]$Comp.1 <- m_it_C1
+    # Combined
+    bro_combined_scores[[m]]$Comp.1 <- combined_pessc_scores(m_it_C1)
+  } else if(m == 2){
+    # message("2-C")
+    # two-component model
+    m_it <- bro_all_PESSC[[m]]
+    # C1. Do I include Sample 2? Yes for now as the loading of 88 indicates that the model *thinks* something is in that sample for C1.
+    m_it_C1 <- m_it$Comp.1
+    m_it_C1 <- m_it_C1 %>%
+        mutate(above_LoQ = c(1,1,0,1,1))
+    # C2
+    m_it_C2 <- m_it$Comp.2
+    m_it_C2 <- m_it_C2 %>%
+        mutate(above_LoQ = c(0,1,1,1,1))
+    # Assign back to model
+    bro_all_PESSC[[m]]$Comp.1 <- m_it_C1
+    bro_all_PESSC[[m]]$Comp.2 <- m_it_C2
+    # Combined
+    bro_combined_scores[[m]]$Comp.1 <- combined_pessc_scores(m_it_C1)
+    bro_combined_scores[[m]]$Comp.2 <- combined_pessc_scores(m_it_C2)
+  } else if(m == 3){
+    # Three-component model
+    # message("3-C")
+    # Get the fmax
+    bro_3C_fmax <- extrpf_fmax(pf_bro_4C[[3]], eemlist = bro_amino_acids)
+    # This it
+    m_it <- bro_all_PESSC[[m]]
+    # C1. 
+    m_it_C1 <- m_it$Comp.1
+    m_it_C1 <- m_it_C1 %>%
+        mutate(above_LoQ = c(1,0,0,1,1))
+    # C2
+    m_it_C2 <- m_it$Comp.2
+    m_it_C2 <- m_it_C2 %>%
+        mutate(above_LoQ = c(0,1,0,1,1))
+    # C3
+    m_it_C3 <- m_it$Comp.3
+    m_it_C3 <- m_it_C3 %>%
+        mutate(above_LoQ = c(0,0,1,1,1))
+    # Assign back to model
+    bro_all_PESSC[[m]]$Comp.1 <- m_it_C1
+    bro_all_PESSC[[m]]$Comp.2 <- m_it_C2
+    bro_all_PESSC[[m]]$Comp.3 <- m_it_C3
+        # Combined
+    bro_combined_scores[[m]]$Comp.1 <- combined_pessc_scores(m_it_C1)
+    bro_combined_scores[[m]]$Comp.2 <- combined_pessc_scores(m_it_C2)
+    bro_combined_scores[[m]]$Comp.3 <- combined_pessc_scores(m_it_C3)
+  } else if(m == 4){
+    # Three-component model
+    # message("4-C")
+    # Get the fmax
+    bro_4C_fmax <- extrpf_fmax(pf_bro_4C[[4]], eemlist = bro_amino_acids)
+    # This it
+    m_it <- bro_all_PESSC[[m]]
+    # C1. 
+    m_it_C1 <- m_it$Comp.1
+    m_it_C1 <- m_it_C1 %>%
+        mutate(above_LoQ = c(1,0,0,1,1))
+    # C2
+    m_it_C2 <- m_it$Comp.2
+    m_it_C2 <- m_it_C2 %>%
+        mutate(above_LoQ = c(0,1,0,1,1))
+    # C3
+    m_it_C3 <- m_it$Comp.3
+    m_it_C3 <- m_it_C3 %>%
+        mutate(above_LoQ = c(0,0,1,1,1))
+    # C3. Loadings near-identical to C3.
+    m_it_C4 <- m_it$Comp.4
+    m_it_C4 <- m_it_C4 %>%
+        mutate(above_LoQ = c(0,0,1,1,1))
+    # Assign back to model
+    bro_all_PESSC[[m]]$Comp.1 <- m_it_C1
+    bro_all_PESSC[[m]]$Comp.2 <- m_it_C2
+    bro_all_PESSC[[m]]$Comp.3 <- m_it_C3
+    bro_all_PESSC[[m]]$Comp.4 <- m_it_C4
+    # Combined
+    bro_combined_scores[[m]]$Comp.1 <- combined_pessc_scores(m_it_C1)
+    bro_combined_scores[[m]]$Comp.2 <- combined_pessc_scores(m_it_C2)
+    bro_combined_scores[[m]]$Comp.3 <- combined_pessc_scores(m_it_C3)
+    bro_combined_scores[[m]]$Comp.4 <- combined_pessc_scores(m_it_C4)
+  } 
+}
+
+# Something else I want in the table: CCD scores.
+
+bro_model_CCDs <- vector('list', length = 4)
+for(m in seq_along(bro_model_CCDs)){
+  bro_model_CCDs[[m]] <- eempf_corcondia(pfmodel = pf_bro_4C[[m]], eem_list = bro_amino_acids)
+}
+bro_model_CCDs <- bro_model_CCDs %>% rlist::list.rbind()
+
+# Make dummy table for copying of combined SSC to word
+df_b <- data.frame(matrix(NA,nrow = 10, ncol = 4)) %>%
+  'colnames<-'(c('Model',"Comp","mean_mTCC","mean_mSSC"))
+df_b$Model <- c(1,2,2,3,3,3,4,4,4,4)
+df_b$Comp <- c(1,1,2,1,2,3,1,2,3,4)
+df_b$mean_mTCC <- c(bro_combined_scores[[1]]$Comp.1$mean_mTCC,
+                           rlist::list.rbind(bro_combined_scores[[2]])$mean_mTCC,
+                           rlist::list.rbind(bro_combined_scores[[3]])$mean_mTCC,
+                           rlist::list.rbind(bro_combined_scores[[4]])$mean_mTCC)
+df_b$mean_mSSC <- c(bro_combined_scores[[1]]$Comp.1$mean_mSSC,
+                           rlist::list.rbind(bro_combined_scores[[2]])$mean_mSSC,
+                           rlist::list.rbind(bro_combined_scores[[3]])$mean_mSSC,
+                           rlist::list.rbind(bro_combined_scores[[4]])$mean_mSSC)
+
+mSSC_abvdash <- df_b %>% group_by(Model) %>% summarise(mean(mean_mSSC))
+
+## Trying for model residuals. eemUtils modified res extract fn to fix single component error.
+bro_residuals_4C <- vector('list',length = 4)
+for(m in seq_along(bro_residuals_4C)){
+  resobj <- extrpf_residuals(pfmodel = pf_bro_4C[[m]],
+                            eem_list = bro_amino_acids)
+  bro_residuals_4C[[m]] <- resobj
+  message(m)
+}
+# Leverage
+bro_leverage_4C <- vector('list',length = 4)
+for(m in seq_along(bro_leverage_4C)){
+  levobj <- eempf_leverage(pf_bro_4C[[m]])
+  bro_leverage_4C[[m]] <- levobj
+  message(m)
+}
+# Metrics
+bro_resmet_4C <- vector('list',length = 4)
+for(m in seq_along(bro_resmet_4C)){
+  resmet <- eempf_residuals_metrics(residuals = bro_residuals_4C[[m]],
+                                    leverage = bro_leverage_4C[[m]])
+  bro_resmet_4C[[m]] <- resmet
+  message(m)
+}
+
+# <- eempf_residuals(pfmodel = )
+Rsq_bro <- unlist(lapply(pf_bro_4C,function(x){x$Rsq}))[1:4] %>% as.data.frame() %>% 'colnames<-'(c('Rsq'))
+
+
+```
+<p style="text-align: center;">
+  Code block (not exported) for PARAFAC model generation. Statistics from the BAA PESSC data object used for table 1.
+</p>
+
+Figure 1: Demonstration of the component-sample similarity relationship
+
+```{r figure1, echo = FALSE, fig.width = 11}
+knitr::include_graphics(paste0(img_dir_prelim,"AA S4 CS3 Demonstration_v9.png"))
+```
+<p style="text-align: center;">
+  <b>Fig. 1</b> Application of equation (2) to determine component 2 (modelled tyrosine) versus sample spectral similarity for emission spectra in a 3-component (i.e., ‘correct’) model of the amino acid data, containing the three aromatic amino acids. Sample 4 (a mixture of the three aromatic amino acids) is used as an example. (A) EEMs for the data involved in the calculation, showing the Tmax position and associated b- and c-modes. (B) Target component b-mode and sample emission spectra are extracted at the Tmax position, along with the sample-specific b-modes for the non-target components 1 and 3. (C) Equation (2) is applied: non-target component Tmax b-modes are subtracted from the sample emission spectra. (D) The target component b-mode is compared with the remaining sample spectra using TCC and SSC metrics. 
+</p>
+
+Supplementary Figure 1: Gradient peak detection + trimming demonstration
+
+```{r suppfigure1, echo=FALSE, message=FALSE, results='hide', warning = FALSE, fig.align = "left", fig.height = 4.5, fig.width = 17.5, units = cm}
+
+# Ok, replacing this with a different dataset.
+# Instead of the snow core, use the second L-Trp dataset constrained to excise the second peak.
+
+# Read back in the PARAFAC model
+pf_ARC4_CS3_final_RU_2C <- readRDS(file = paste0(ARC_PARAFAC_dir,"pf_ARC4_CS3_final_RU_2C.rds"))
+
+## Ok, trying this figure again without 'mat2', as it is useless.
+
+tolerance = 0.05
+normalise = TRUE
+# Mat1
+mat1 <- as.matrix(pf_ARC4_CS3_final_RU_2C[[1]][['C']][,1])
+rownames(mat1) <- rownames(pf_ARC4_CS3_final_RU_2C[[1]][['C']])
+# Trim to 352 nm em for plotting purposes
+mat1 <- mat1[c(1:which(as.numeric(rownames(mat1)) == 352)),] %>% as.matrix()
+# Mat2
+# RU_C1_spectra <- extrpf_peak_spectra(pf_ARC4_CS3_final_RU_2C[[2]], component = 1)
+# target_eem <- PHFC_5m_eems_og_RU_OR[[1]]
+# if(length(unique(RU_C1_spectra$max_ex)) > 1 | length(unique(RU_C1_spectra$max_em)) > 1 ){
+#   message("Oops! More than one spectra extracted.")
+# }
+# target_em <- RU_C1_spectra$max_em[1]
+# target_ex <- RU_C1_spectra$max_ex[1]
+# eem_slice <- eemUtils::slice_eem(eem = target_eem, ex = target_ex, em = target_em)
+# mat2 <- eem_slice %>%
+#   dplyr::filter(name == "excitation") %>%
+#   select(-c(2,3)) %>%
+#   mutate_at(vars(intensity), as.numeric) %>%
+#   data.matrix()
+# rownames(mat2) <- eem_slice$wavelength[which(eem_slice$name == 'excitation')]
+
+# Prepare matrices
+matrices <- list(mat1) %>%
+  'names<-'(c("mat1"))
+if(isTRUE(normalise)){
+  matrices<- lapply(matrices, function(x){
+    x <- x/max(x)
+  })
+}
+# Format matrices
+matrices_interpolated <- lapply(matrices, interpolate_matrix_1nm) %>%
+  'names<-'(c("mat1"))
+# get gradients
+## FN
+# gradient_values <- lapply(matrices_interpolated, get_gradient_vals, tolerance = tolerance) %>%
+#   'names<-'(c("mat1","mat2"))
+
+## UNPACKED
+# Params
+mat <- matrices_interpolated$mat1
+tolerance = tolerance
+# unpacked fn
+RAMmat <- mat
+RAMmat <- as.matrix(t(RAMmat))
+col_ok = apply(RAMmat,2,function(x)!any(is.na(x))) # identify columns containing NAs, assign logical T/F
+RAMmat <- as.matrix(RAMmat[,col_ok]) # remove NAs
+# Next: passing to MATLAB code.
+# Perform checks and read functions.
+if(ncol(RAMmat) < nrow(RAMmat)){ # check that the data is in rows. If not, transpose.
+  RAMmat = t(RAMmat)
+} # Ensure R is in rows, not columns. Transposes if in columns.
+# Use ispos to confirm wavelengths are in the first row of RAMmat.
+if(ispos(Xmatrix = pracma::gradient(RAMmat[1,])) == 0){
+  warning("check that wavelengths are in the first row of RAMmat, and that scans for different samples are in subsequent rows!")
+}
+# Next: iterate along n samples, determining gradients.
+NoSamples = as.numeric(length(RAMmat[,1])) - 1 # n samples. Leave for now.
+gradient_list <- vector("list", length = NoSamples)
+# for(z in seq_along(gradient_list)){
+# zn <- formatC(z, width = 2, format = "d", flag = "0") # formatted sample numbers (for <100 sample groups)
+# tolcheck <- tolerance.
+# tolerance; what's the minimum acceptable gradient threshold? 1% to start.
+tolcheck <- tolerance
+# R <- RAMmat[c(1,z+1),] # pull out sample data.
+R <- RAMmat
+x = R[1,]
+y = R[2,]
+g <- pracma::gradient(R[2,]) # determine gradient, return y output.
+sg = forecast::ma(g, 5, TRUE) #5 point moving average
+sg2 = smooth(g)
+sg <- as.matrix(sg)
+sequence = 8
+p = matrix(0,nrow=length(sg),ncol=1)
+n = p
+sq = sequence - 1
+for (i in seq_along(1:length(sg))){
+  sgsub_pos = sg[i]
+  p[i] = ispos(sgsub_pos)
+} # logical 1/0 for positives
+for (i in seq_along(1:length(sg))){
+  sgsub_neg = sg[i]
+  n[i] = isneg(sgsub_neg)
+} # logical 1/0 for negatives
+sgp = sg*p
+sgn = sg*n
+
+
+## getting peak start and end locations 
+matrices <- list(mat1) %>%
+    'names<-'(c("mat1"))
+  if(isTRUE(normalise)){
+    matrices<- lapply(matrices, function(x){
+      x <- x/max(x)
+    })
+  }
+
+  matrices_interpolated <- lapply(matrices, interpolate_matrix_1nm) %>%
+    'names<-'(c("mat1"))
+  # get gradients
+  gradient_values <- lapply(matrices_interpolated, get_gradient_vals, tolerance = tolerance) %>%
+    'names<-'(c("mat1"))
+  # get number of segments per segment object
+  # In a typical, dual-peak scenario like in the phsc, the record will feature two negative segments and one positive.
+  segments <- lapply(gradient_values, nsegments)
+  if(length(which(as.numeric(unlist(segments)) > 2)) > 0){
+    message("More than 2 negative gradient sections. Spectra too complex.")
+  }
+  ## If the above message doesn't trip, proceed.
+  # primary peak locations: max intensity value in the given spectra.
+  primary_peak_locations <- lapply(matrices, function(mat){
+    rownames(mat)[which.max(mat)]
+  }) %>%
+    `names<-`(c("mat1"))
+  # Secondary peak locations. Not needed explicitly, but useful.
+  counter <- 0
+  secondary_peak_locations <- lapply(matrices, function(mat){
+    counter <<- counter + 1
+    val <- binary_search_nearest(data = rownames(mat), value = max(gradient_values[[counter]][['pos']], na.rm = TRUE))
+    val
+  })
+  ## trough locations. Looped; lapply wouldn't crack it.
+  trough_wavelengths <- vector("list", length = 1)
+  for(v in seq_along(trough_wavelengths)){
+    mat <- matrices_interpolated[[v]]
+    neg_grads_it <- gradient_values[[v]][['neg']][!is.na(gradient_values[[v]][['neg']])]
+    trough <- neg_grads_it[which(diff(neg_grads_it) != 1)]
+    trough_location <- binary_search_nearest(data = mat$wavelength, value = trough)
+    trough_wavelengths[[v]] <- trough_location
+  }
+
+# spectra formatting
+fm_spec <- data.frame(matrices_interpolated$mat1)
+# gradient data setup
+fm_g <- data.frame(as.matrix(matrices_interpolated$mat1$wavelength),as.matrix(sg))
+colnames(fm_g) <- c("wavelength","gradient")
+# Positive gradients
+fm_sgp <- data.frame(as.matrix(matrices_interpolated$mat1$wavelength[which(sgp != 0)]),
+                     as.matrix(sgp[which(sgp != 0)]))
+colnames(fm_sgp) <- c("wavelength","gradient_positive")
+fm_sgn <- data.frame(as.matrix(matrices_interpolated$mat1$wavelength[which(sgn != 0)]),
+                     as.matrix(sgn[which(sgn != 0)]))
+colnames(fm_sgn) <- c("wavelength","gradient_negative")
+# trough
+gradval <- fm_sgn$gradient_negative[which(fm_sgn$wavelength == trough_wavelengths[[1]])]
+trough <- data.frame(trough_wavelengths[[1]],gradval)
+colnames(trough) <- c("wavelength","gradient_negative")
+# plots
+themes <- list(
+  scale_x_continuous(expand = c(0,0)),
+  scale_y_continuous(expand = c(0,0)),
+  theme_cowplot(12)
+)
+# spectra and inflated gradient values
+p_s <- ggplot() + 
+  geom_point(data = fm_spec, aes(x = wavelength, y = value), shape = 21, colour = "black", fill = "white") + 
+  # geom_line(data = fm_g, aes(x = wavelength, y = gradient*10)) +
+  geom_point(data = fm_g, aes(x = wavelength, y = gradient*10), shape = 4, colour = "black", size = 2, stroke = 1.1) + 
+  annotate(geom = "text", x = 300, y = 0.85, label = "Normalised excitation spectra", size = 4) +
+  annotate(geom = "text", x = 300, y = -0.5, label = "Discrete gradient * 10", size = 4) +
+  theme_MH(textsize_vsmall) +
+  # themes +
+  scale_y_continuous(expand = waiver()) +
+  scale_x_continuous(expand = c(0,0), limits = c(225, 350)) +
+  labs(x = "Wavelength (nm)",
+       y = "Normalised value")
+# Positive and negative gradients with pos-neg point
+p_npg <- ggplot() + 
+  geom_text(data = trough, aes(x = wavelength, y = gradient_negative),label="★", size=10, family = "HiraKakuPro-W3",vjust=0.3) +
+  geom_point(data = fm_sgn, aes(x = wavelength, y = gradient_negative), shape = 25, fill = "white", colour = "black") +
+  geom_point(data = fm_sgp, aes(x = wavelength, y = gradient_positive), shape = 24, fill = "black", colour = "black") +
+  theme_MH(textsize_vsmall) +
+  # themes +
+  scale_y_continuous(expand = waiver(), limits = c(-0.07,0.02), breaks = seq(-0.07,0.02,0.01)) +
+  scale_x_continuous(expand = c(0,0), limits = c(225, 350)) +
+  labs(x = "Wavelength (nm)",
+       y = "Discrete gradient")
+label_trough <- "Trough~lambda[Ex]=='240nm'"
+# Trough location on spectra
+p_s_r <- ggplot() + 
+  geom_point(data = fm_spec, aes(x = wavelength, y = value), shape = 21, colour = "black", fill = "white") + 
+  geom_vline(xintercept = trough$wavelength, linetype = "dashed") +
+  annotate(geom = "text", x = trough$wavelength - (trough$wavelength-min(fm_spec$wavelength, na.rm = TRUE))/2.4, y = 0.7, 
+           label = "Incomplete peak", size = 5, angle = 90) +
+  annotate(geom = "text", x = trough$wavelength + (trough$wavelength-min(fm_spec$wavelength, na.rm = TRUE))/2.4, y = 0.7, 
+           label = "Complete peak", size = 5, angle = 90) +
+  annotate(geom = "text",  x = trough$wavelength + (trough$wavelength-min(fm_spec$wavelength, na.rm = TRUE))/2, y = 0.08, 
+           label = label_trough, parse = TRUE, hjust = 0, size = 4) +
+  theme_MH(textsize_vsmall) +
+  theme(plot.margin = margin(7,14,7,7)) +
+  # themes +
+  scale_y_continuous(expand = waiver()) +
+  scale_x_continuous(expand = c(0,0), limits = c(225, 350)) +
+  labs(x = "Wavelength (nm)",
+       y = "Normalised value")
+
+plot_grid(p_s,p_npg,p_s_r,
+          nrow = 1, ncol = 3, align = 'h', rel_widths = c(1,1,1),
+          labels = c("A","B","C"),
+          label_x = c(0.2,0.22,0.18))
+
+
+```
+<p style="text-align: center;">
+  <b>Fig. S1</b> Primary and secondary peak boundary definition using gradient differentiation after Murphy (2011), applied to an excitation spectrum featuring an incomplete peak. (A) Excitation spectrum (hollow circles), with discrete gradient values for each wavelength band (black crosses). Gradient values are inflated by a factor of 10 for plotting purposes. (B) Positive and negative gradient values across the spectrum, indicated as filled black triangles and hollow triangles respectively. The trough location (final negative gradient band) is shown as a solid black star. (C) Excitation spectrum, with the identified trough. Peak detection is limited to wavelengths exceeding the trough position.
+</p>
+
+Supplementary  Figure 2: TRP-DS fmax and similarity scores 
+
+```{r suppfigure2, echo=FALSE, message=FALSE, results='hide', fig.align = "center", fig.height = 7.5, fig.width = 8.7}
+
+## Component fmax barplot and similarity scores for TRP-DS1.
+# get MQL/MDL/MB EEMs
+# ch2_dir <- "C:/Users/matth/Desktop/University Files/mh phd 2020/3 thesis/Chapter 2 Method development/"
+# data_dir_ch2 <- paste0(ch2_dir,"data/")
+# Ok I think I moved these to the data dir.
+# MDL_eemdir <- paste0(data_dir,"MDL and MQL EEM objects/")
+detection_eems <- eemR::eem_read(file = paste0(data_dir,"MDL and MQL EEM objects/"),
+                                   import_function = eem_csv)
+LoQ_eem <- detection_eems[grep('MQL',eem_names(detection_eems))] %>%
+  'class<-'('eemlist') %>%
+  eem_range(ex = c(0,400), em = c(250,500)) %>%
+  unlist(recursive = FALSE) %>%
+  'class<-'(c('eem'))
+LoD_eem <- detection_eems[grep('MDL',eem_names(detection_eems))] %>%
+  'class<-'('eemlist') %>%
+  eem_range(ex = c(0,400), em = c(250,500)) %>%
+  unlist(recursive = FALSE) %>%
+  'class<-'(c('eem'))
+BG_eem <- detection_eems[grep('MB',eem_names(detection_eems))] %>%
+  'class<-'('eemlist') %>%
+  eem_range(ex = c(0,400), em = c(250,500)) %>%
+  unlist(recursive = FALSE) %>%
+  'class<-'(c('eem'))
+## LoQ values
+ARC1_LoQval <- CS3::pfcomp_pickmaxima(eem = LoQ_eem,
+                                      pfmodel = pf_ARC1_final_RU_2C[[1]],
+                                      comp = 1)
+ARC1_LoDval <- CS3::pfcomp_pickmaxima(eem = LoD_eem,
+                                      pfmodel = pf_ARC1_final_RU_2C[[1]],
+                                      comp = 1)
+ARC1_BGval <- CS3::pfcomp_pickmaxima(eem = BG_eem,
+                                      pfmodel = pf_ARC1_final_RU_2C[[1]],
+                                      comp = 1)
+## Simple plot of L-TRP dilution loadings and similarity scores
+ARC1_fmax <- extrpf_fmax(pfmodel = pf_ARC1_final_RU_2C[[1]],
+                         eemlist = ARC1_eems_RU) %>%
+  rownames_to_column(var = 'index') %>%
+  mutate(index = as.numeric(index)) %>%
+  mutate(lbl = unlist(lapply(str_split(
+    unlist(lapply(str_split(sample,"PEM"),"[[",1)),"[_]"),"[[",3)))
+## line thicknesses
+ls <- 0.8
+## Fmax plot
+ARC1_fmax_plot <- ggplot() +
+  # bars
+  geom_bar(data = ARC1_fmax, aes(x = as.factor(index), y = Comp.1), stat = 'identity') +
+  # LoQ hlines
+  geom_hline(yintercept = ARC1_LoQval, linetype = 'solid', colour = 'white', size = ls) +
+  geom_hline(yintercept = ARC1_LoQval, linetype = 'dashed', size = ls) +
+  # LoD hlines
+  geom_hline(yintercept = ARC1_LoDval, linetype = 'solid', colour = 'white', size = ls) +
+  geom_hline(yintercept = ARC1_LoDval, linetype = 'dashed', size = ls) +
+  # Background hlines
+  geom_hline(yintercept = ARC1_BGval, linetype = 'solid', colour = 'white', size = ls) +
+  geom_hline(yintercept = ARC1_BGval, linetype = 'dashed', size = ls) +
+  # axes
+  scale_x_discrete(position = "top") +
+  scale_y_continuous(breaks = seq(0,0.1,0.025), expand = c(0,0))  +
+  labs(y = "Intensity (RU)", x = "Sample") +
+  ## Fmax values
+  geom_text(data = ARC1_fmax, aes(x = as.factor(index), y = rep(0.084, times = nrow(ARC1_fmax)),
+                                   label = paste0(round(Comp.1,4)), colour = as.factor(index)), size = 5) +
+  scale_colour_manual(values = c(rep('white',2),rep('black',5))) + 
+  geom_segment(aes(x = 1, y = 0.089, xend = 1, yend = 0.098), 
+               lineend = 'butt', linejoin = 'mitre',
+               arrow = arrow(length = unit(0.5, "cm")), colour = 'white', size = 1.5) +
+  geom_segment(aes(x = 2, y = 0.089, xend = 2, yend = 0.098), 
+               lineend = 'butt', linejoin = 'mitre', 
+               arrow = arrow(length = unit(0.5, "cm")), colour = 'white', size = 1.5) +
+  # Limit annotations
+  annotate(geom = 'text', label = paste0('LoQ ',round(ARC1_LoQval,3)), x = 1, y = ARC1_LoQval + 0.005, colour = 'white') +
+  annotate(geom = 'text', label = paste0('LoD ',round(ARC1_LoDval,3)), x = 1, y = ARC1_LoDval + 0.005, colour = 'white') +
+  annotate(geom = 'text', label = paste0('AB ',round(ARC1_BGval,4)), x = 1, y = ARC1_BGval + 0.0045, colour = 'white') +
+  # themes
+  theme_MH(textsize_vsmall) +
+  theme(legend.position = 'none') +
+  coord_cartesian(ylim = c(0,0.1)) 
+## Format PESSC data
+C1_dat <- ARC1_PESSC_RU %>%
+  mutate(index = row_number())
+## New data grobs: SSC and TCC
+C1_sscdat_forplot <- C1_dat %>%
+  select(excitation_ssc,emission_ssc, mSSC, index) %>%
+  pivot_longer(cols = c(1:3))
+C1_tccdat_forplot <- C1_dat %>%
+  select(excitation_tcc,emission_tcc, mTCC, index) %>%
+  pivot_longer(cols = c(1:3))
+cols = c('black','black')
+## C1 SSC
+C1_SSC_plot <-  ggplot() +
+  geom_point(data = C1_sscdat_forplot, aes(x = as.factor(index), y = value), colour = cols[1], size = 2) +
+  geom_line(data = C1_sscdat_forplot, aes(x = as.factor(index), y = value, group = name, linetype = name), colour = cols[1], size = 0.7) +
+  geom_hline(yintercept = 0.95, linetype = 'dashed') +
+  scale_y_continuous(limits = c(min(C1_sscdat_forplot$value),1), position = "right", expand = c(0,0)) +
+  scale_linetype_manual(values = c('dotted','dashed','solid'),labels = c("em SSC","ex SSC", "mSSC")) +
+  scale_shape_manual(values = c(1,16)) +
+  theme_MH(textsize_vsmall) +
+  guides(shape = 'none') +
+  theme(legend.position = c(0.82,0.6),
+        legend.title = element_blank(),
+        axis.title.x = element_blank())+
+  coord_cartesian(ylim = c(0.5,1))+
+  theme_rem_xaxis +
+  labs(y = 'SSC Score')
+## C1 TCC
+C1_TCC_plot <-  ggplot() +
+  geom_point(data = C1_tccdat_forplot, aes(x = as.factor(index), y = value), colour = cols[1], size = 2) +
+  geom_line(data = C1_tccdat_forplot, aes(x = as.factor(index), y = value, group = name, linetype = name), colour = cols[1], size = 0.7) +
+  geom_hline(yintercept = 0.95, linetype = 'dashed') +
+  scale_y_continuous(limits = c(min(C1_tccdat_forplot$value),1), position = "left", expand = c(0,0)) +
+  scale_linetype_manual(values = c('dotted','dashed','solid'),labels = c("em TCC","ex TCC", "mTCC")) +
+  scale_shape_manual(values = c(1,16)) +
+  theme_MH(textsize_vsmall) +
+  guides(shape = 'none') +
+  theme(legend.position = c(0.82,0.7),
+        legend.title = element_blank())+
+  coord_cartesian(ylim = c(0.5,1.025))+
+  labs(y = 'TCC Score', x = "Sample")
+## Produce combined plots.
+cowplot::plot_grid(ARC1_fmax_plot,C1_SSC_plot,C1_TCC_plot, 
+                   nrow = 3, ncol = 1, 
+                   align = 'v',
+                   rel_heights = c(1,0.8,1),
+                   labels = c("A","B","C"),
+                   label_x = c(0.11,0.11,0.11),
+                   label_y = c(0.88,1,1))
+```
+<p style="text-align: center;">
+  <b>Fig. S2.</b> Scaled single-component PARAFAC a-mode (fmax values) and similarity scores for the dilution series TRPDS. (A) Modelled L-Trp intensities, with method limit values shown as horizontal dashed lines. (B) Excitation, emission and modified (combined) SSC scores for TRPDS. (C) TCC scores. 
+  </p>
+
+Figure 2: Noise sample similarity comparisons 
+
+```{r figure2, echo=FALSE, message=FALSE, results='hide', fig.align = "center", fig.height = 12, fig.width = 14}
+
+# Add index to ARC1_PESSC_RU
+ARC1_PESSC_RU <- ARC1_PESSC_RU %>%
+  mutate(index = seq(1,nrow(.),1))
+
+# First, plot the EEMs of the three samples.
+S2_EEMplot <- ggeem2(ARC1_eems_RU[[2]], colpal = viridis(n = 12)) +
+  theme_MH_ggeem2(textsize_vsmall) +
+  ggtitle('Sample 2: 100 ug/L L-Trp') +
+  theme(plot.title = element_text(size = 14, hjust = 0.5),
+        legend.position = 'none') 
+S3_EEMplot <- ggeem2(ARC1_eems_RU[[3]], colpal = viridis(n = 12)) +
+  theme_MH_ggeem2(textsize_vsmall) +
+  ggtitle('Sample 3: 10 ug/L L-Trp') +
+  theme(plot.title = element_text(size = 14, hjust = 0.5),
+        legend.position = 'none') 
+S4_EEMplot <- ggeem2(ARC1_eems_RU[[4]], colpal = viridis(n = 12)) +
+  theme_MH_ggeem2(textsize_vsmall) +
+  ggtitle('Sample 4: 1 ug/L L-Trp') +
+  theme(plot.title = element_text(size = 14, hjust = 0.5),
+        legend.position = 'none') 
+
+# Get the EEM slice of the MB EEM at the appropriate coordinates.
+# ch2_dir <- "C:/Users/matth/Desktop/University Files/mh phd 2020/3 thesis/Chapter 2 Method development/"
+# data_dir_ch2 <- paste0(ch2_dir,"data/")
+detection_eems <- eemR::eem_read(file = paste0(data_dir,"MDL and MQL EEM objects/"),
+                                   import_function = eem_csv)
+BG_eem <- detection_eems[grep('MB',eem_names(detection_eems))] %>%
+  'class<-'('eemlist') %>%
+  eem_range(ex = c(0,400), em = c(250,500)) %>%
+  unlist(recursive = FALSE) %>%
+  'class<-'(c('eem'))
+target_ex <- as.numeric(unique(extrpf_peak_spectra(pfmodel = pf_ARC1_final_RU_2C[[1]])$max_ex))
+target_em <- as.numeric(unique(extrpf_peak_spectra(pfmodel = pf_ARC1_final_RU_2C[[1]])$max_em))
+new_BG_eem <- conform_eem_to_pf_emvals(eem = BG_eem, pfmodel = pf_ARC1_final_RU_2C[[1]])
+BG_ex <- slice_eem(new_BG_eem, ex = target_ex, em = target_em) %>%
+  dplyr::filter(name == 'excitation') %>%
+  select(-c(name)) %>%
+  column_to_rownames(var = 'wavelength') %>%
+  mutate(intensity = as.numeric(intensity)) %>%
+  as.matrix()
+
+## Get fmax scores
+ARC1_fmax <- extrpf_fmax(pfmodel = pf_ARC1_final_RU_2C[[1]],
+                         eemlist = ARC1_eems_RU,
+                         component = 1)
+
+## Now the hard part. Need a plot showing processed plots compared.
+# Import spectra objects
+S2_spectra <- readRDS(file = paste0(data_dir,"ARC1_S2_Spectra.rds"))
+S3_spectra <- readRDS(file = paste0(data_dir,"ARC1_S3_Spectra.rds"))
+S4_spectra <- readRDS(file = paste0(data_dir,"ARC1_S4_Spectra.rds"))
+comp_ex_spectra_in <- readRDS(file = paste0(data_dir,"TRP_comp_spectra.rds"))$'comp ex'
+comp_em_spectra_in <- readRDS(file = paste0(data_dir,"TRP_comp_spectra.rds"))$'comp em'
+
+## Scores for annotation
+# S2
+S2_exscores <- ARC1_PESSC_RU %>% 
+  dplyr::filter(index == 2) %>%
+  select(c(excitation_ssc,excitation_tcc,excitation_alpha,excitation_beta))
+S2_emscores <- ARC1_PESSC_RU %>% 
+  dplyr::filter(index == 2) %>%
+  select(c(emission_ssc,emission_tcc,emission_alpha,emission_beta))
+# S3
+S3_exscores <- ARC1_PESSC_RU %>% 
+  dplyr::filter(index == 3) %>%
+  select(c(excitation_ssc,excitation_tcc,excitation_alpha,excitation_beta))
+S3_emscores <- ARC1_PESSC_RU %>% 
+  dplyr::filter(index == 3) %>%
+  select(c(emission_ssc,emission_tcc,emission_alpha,emission_beta))
+# S4
+S4_exscores <- ARC1_PESSC_RU %>% 
+  dplyr::filter(index == 4) %>%
+  select(c(excitation_ssc,excitation_tcc,excitation_alpha,excitation_beta))
+S4_emscores <- ARC1_PESSC_RU %>% 
+  dplyr::filter(index == 4) %>%
+  select(c(emission_ssc,emission_tcc,emission_alpha,emission_beta))
+
+## normalise comp spectra
+comp_ex_spectra <- comp_ex_spectra_in %>%
+  data.frame() %>%
+  rownames_to_column('wavelength') %>%
+  'colnames<-'(c('wavelength','ex_comp')) %>%
+  mutate(ex_comp = as.numeric(ex_comp)) %>%
+  mutate(ex_comp = ex_comp / max(ex_comp, na.rm = T))
+comp_em_spectra <- comp_em_spectra_in %>%
+  data.frame() %>%
+  rownames_to_column('wavelength') %>%
+  'colnames<-'(c('wavelength','em_comp')) %>%
+  mutate(em_comp = as.numeric(em_comp)) %>%
+  mutate(em_comp = em_comp / max(em_comp, na.rm = T))
+  
+## fns
+format_rawdat <- function(input_mat, norm_val = 'max'){
+  output_mat <- input_mat %>%
+  data.frame() %>%
+  rownames_to_column('wavelength') %>%
+  'colnames<-'(c('wavelength','value')) %>%
+  mutate(value = as.numeric(value)) #%>%
+  # mutate(value = value / max(value, na.rm = T))
+  if(norm_val == "max"){
+    output_mat <- output_mat %>%
+      mutate(value = value / max(value, na.rm = T))
+  } else if(is.numeric(norm_val)){
+    output_mat <- output_mat %>%
+      mutate(value = value / norm_val)
+  }
+  output_mat
+}
+plot_spectra_dat <- function(spectra_frame, type, legend = TRUE, scores){
+  rplot <- ggplot() + 
+    geom_line(data = spectra_frame, aes(x = wavelength, y = value, group = fct_inorder(name), linetype = fct_inorder(name), color = fct_inorder(name)), size = 0.5) +
+    scale_linetype_manual(values = c('longdash','dotted','solid','solid'),
+                          labels = c('Corrected','Raw','Modelled','Background')) +
+    scale_color_manual(values = c('black','black','black','grey60'),
+                          labels = c('Corrected','Raw','Modelled','Background')) +
+    scale_x_continuous(expand = c(0,0)) + 
+    scale_y_continuous(expand = c(0,0), limits = c(0,1)) +
+    theme_MH(textsize_small) +
+    theme(legend.title = element_blank(),
+          legend.position = c(0.6,0.85),
+          plot.margin = margin(7,14,7,7)) 
+  if(type == "ex"){
+    rplot <- rplot + 
+      labs(x = 'Wavelength', y = 'Normalised excitation') +
+      annotate(geom = "text", 
+               label = paste0("Ex SSC: ",round(scores[1,'excitation_ssc'],3), "\n",
+                              "Ex TCC: ",round(scores[1,'excitation_tcc'],3), "\n",
+                              "Ex alpha: ",round(scores[1,'excitation_alpha'],3), "\n",
+                              "Ex beta: ",round(scores[1,'excitation_beta'],3), "\n"),
+               x = 239 + ((398 - 239)*0.65), y = 0.5, hjust = 0,
+               size = textsize_vsmall/.pt*0.8)
+  } else if(type == "em"){
+    rplot <- rplot + 
+      labs(x = 'Wavelength', y = 'Normalised emission') +
+      annotate(geom = "text", 
+               label = paste0("Em SSC: ",round(scores[1,'emission_ssc'],3), "\n",
+                              "Em TCC: ",round(scores[1,'emission_tcc'],3), "\n",
+                              "Em alpha: ",round(scores[1,'emission_alpha'],3), "\n",
+                              "Em beta: ",round(scores[1,'emission_beta'],3), "\n"),
+               x = 250 + ((500 - 250)*0.65), y = 0.5, hjust = 0,
+               size = textsize_vsmall/.pt*0.8)
+  }
+  if(!isTRUE(legend)){
+    rplot <- rplot + 
+      theme(legend.position = 'none')
+  }
+  rplot
+}
+
+
+## SAMPLE 2: EXCITATION
+# Collate data
+S2_ex_raw <- format_rawdat(S2_spectra$ex_spectra$ex_raw) %>%
+  'colnames<-'(c('wavelength','ex_raw'))
+S2_ex_corr <- format_rawdat(S2_spectra$ex_spectra$ex_corr) %>%
+  'colnames<-'(c('wavelength','ex_corr')) 
+S2_ex_raw_etended <- merge(S2_ex_corr,S2_ex_raw, by = "wavelength", all = T) %>%
+  data.frame() # interpolate out the exvals
+S2_background_normalised <- format_rawdat(BG_ex, norm_val = ARC1_fmax$Comp.1[2]) %>%
+  'colnames<-'(c('wavelength','background')) 
+S2_raw_bg <- merge(S2_ex_corr,S2_background_normalised, by = "wavelength", all = T) %>%
+  data.frame()
+S2plot_ex_dat <- data.frame(as.numeric(S2_ex_raw_etended$wavelength),
+                            as.numeric(S2_ex_raw_etended$ex_corr),
+                            as.numeric(S2_ex_raw_etended$ex_raw),
+                            as.numeric(comp_ex_spectra$ex_comp),
+                            as.numeric(S2_raw_bg$background)) %>%
+  'colnames<-'(c('wavelength','ex_corr','ex_raw','ex_comp','background')) %>%
+  pivot_longer(cols = c(2:5), values_to = 'value') %>%
+  na.omit()
+## Plot!
+S2_ex_plot <- plot_spectra_dat(S2plot_ex_dat, type = "ex", legend = FALSE, scores = S2_exscores) +
+  theme(axis.text.x = element_blank(),
+        axis.title.x = element_blank()) +
+  ggtitle(paste0("mSSC: ",round(ARC1_PESSC_RU[2,'mSSC'],3))) +
+  theme(plot.title = element_text(size = textsize_vsmall, hjust = 0.5))
+
+## SAMPLE 2: EMISSION
+# Collate data
+S2_em_raw <- format_rawdat(S2_spectra$em_spectra$em_raw) %>%
+  'colnames<-'(c('wavelength','em_raw'))
+S2_em_corr <- format_rawdat(S2_spectra$em_spectra$em_corr) %>%
+  'colnames<-'(c('wavelength','em_corr')) 
+S2_em_raw_etended <- merge(S2_em_corr,S2_em_raw, by = "wavelength", all = T) %>%
+  data.frame() # interpolate out the emvals
+comp_em_constrained <- merge(S2_em_raw,comp_em_spectra, by = "wavelength", all = T) %>%
+  data.frame()
+S2plot_em_dat <- data.frame(as.numeric(S2_em_raw_etended$wavelength),
+                            as.numeric(S2_em_raw_etended$em_corr),
+                            as.numeric(S2_em_raw_etended$em_raw),
+                            as.numeric(comp_em_constrained$em_comp)) %>%
+  'colnames<-'(c('wavelength','em_corr','em_raw','em_comp')) %>%
+  pivot_longer(cols = c(2:4), values_to = 'value') %>%
+  na.omit()
+## Plot!
+S2_em_plot <- plot_spectra_dat(S2plot_em_dat, type = "em", legend = FALSE, scores = S2_emscores)  
+
+## SAMPLE 3: EXCITATION
+# Collate data
+S3_ex_raw <- format_rawdat(S3_spectra$ex_spectra$ex_raw) %>%
+  'colnames<-'(c('wavelength','ex_raw'))
+S3_ex_corr <- format_rawdat(S3_spectra$ex_spectra$ex_corr) %>%
+  'colnames<-'(c('wavelength','ex_corr')) 
+S3_ex_raw_etended <- merge(S3_ex_corr,S3_ex_raw, by = "wavelength", all = T) %>%
+  data.frame() # interpolate out the exvals
+S3_background_normalised <- format_rawdat(BG_ex, norm_val = ARC1_fmax$Comp.1[3]) %>%
+  'colnames<-'(c('wavelength','background')) 
+S3_raw_bg <- merge(S3_ex_corr,S3_background_normalised, by = "wavelength", all = T) %>%
+  data.frame()
+S3plot_ex_dat <- data.frame(as.numeric(S3_ex_raw_etended$wavelength),
+                            as.numeric(S3_ex_raw_etended$ex_corr),
+                            as.numeric(S3_ex_raw_etended$ex_raw),
+                            as.numeric(comp_ex_spectra$ex_comp),
+                            as.numeric(S3_raw_bg$background)) %>%
+  'colnames<-'(c('wavelength','ex_corr','ex_raw','ex_comp','background')) %>%
+  pivot_longer(cols = c(2:5), values_to = 'value') %>%
+  na.omit()
+## Plot!
+S3_ex_plot <- plot_spectra_dat(S3plot_ex_dat, type = "ex", legend = FALSE, scores = S3_exscores) +
+  theme(axis.text.x = element_blank(),
+        axis.title.x = element_blank(),
+        axis.text.y = element_blank(),
+        axis.title.y = element_blank()) +
+  ggtitle(paste0("mSSC: ",round(ARC1_PESSC_RU[3,'mSSC'],3))) +
+  theme(plot.title = element_text(size = textsize_vsmall, hjust = 0.5))
+
+## SAMPLE 3: EMISSION
+# Collate data
+S3_em_raw <- format_rawdat(S3_spectra$em_spectra$em_raw) %>%
+  'colnames<-'(c('wavelength','em_raw'))
+S3_em_corr <- format_rawdat(S3_spectra$em_spectra$em_corr) %>%
+  'colnames<-'(c('wavelength','em_corr')) 
+S3_em_raw_etended <- merge(S3_em_corr,S3_em_raw, by = "wavelength", all = T) %>%
+  data.frame() # interpolate out the emvals
+comp_em_constrained <- merge(S3_em_raw,comp_em_spectra, by = "wavelength", all = T) %>%
+  data.frame()
+S3plot_em_dat <- data.frame(as.numeric(S3_em_raw_etended$wavelength),
+                            as.numeric(S3_em_raw_etended$em_corr),
+                            as.numeric(S3_em_raw_etended$em_raw),
+                            as.numeric(comp_em_constrained$em_comp)) %>%
+  'colnames<-'(c('wavelength','em_corr','em_raw','em_comp')) %>%
+  pivot_longer(cols = c(2:4), values_to = 'value') %>%
+  na.omit()
+## Plot!
+S3_em_plot <- plot_spectra_dat(S3plot_em_dat, type = "em", legend = FALSE, scores = S3_emscores) +
+  theme(axis.text.y = element_blank(),
+        axis.title.y = element_blank())
+
+## SAMPLE 4: EXCITATION
+# Collate data
+S4_ex_raw <- format_rawdat(S4_spectra$ex_spectra$ex_raw) %>%
+  'colnames<-'(c('wavelength','ex_raw'))
+S4_ex_corr <- format_rawdat(S4_spectra$ex_spectra$ex_corr) %>%
+  'colnames<-'(c('wavelength','ex_corr')) 
+S4_ex_raw_etended <- merge(S4_ex_corr,S4_ex_raw, by = "wavelength", all = T) %>%
+  data.frame() # interpolate out the exvals
+S4_background_normalised <- format_rawdat(BG_ex, norm_val = ARC1_fmax$Comp.1[4]) %>%
+  'colnames<-'(c('wavelength','background')) 
+S4_raw_bg <- merge(S4_ex_corr,S4_background_normalised, by = "wavelength", all = T) %>%
+  data.frame()
+S4plot_ex_dat <- data.frame(as.numeric(S4_ex_raw_etended$wavelength),
+                            as.numeric(S4_ex_raw_etended$ex_corr),
+                            as.numeric(S4_ex_raw_etended$ex_raw),
+                            as.numeric(comp_ex_spectra$ex_comp),
+                            as.numeric(S4_raw_bg$background)) %>%
+  'colnames<-'(c('wavelength','ex_corr','ex_raw','ex_comp','background')) %>%
+  pivot_longer(cols = c(2:5), values_to = 'value') %>%
+  na.omit()
+## Plot!
+S4_ex_plot <- plot_spectra_dat(S4plot_ex_dat, type = "ex", scores = S4_exscores) +
+  theme(axis.text.x = element_blank(),
+        axis.title.x = element_blank(),
+        axis.text.y = element_blank(),
+        axis.title.y = element_blank()) +
+  ggtitle(paste0("mSSC: ",round(ARC1_PESSC_RU[4,'mSSC'],3))) +
+  theme(plot.title = element_text(size = textsize_vsmall, hjust = 0.5))
+
+## SAMPLE 4: EMISSION
+# Collate data
+S4_em_raw <- format_rawdat(S4_spectra$em_spectra$em_raw) %>%
+  'colnames<-'(c('wavelength','em_raw'))
+S4_em_corr <- format_rawdat(S4_spectra$em_spectra$em_corr) %>%
+  'colnames<-'(c('wavelength','em_corr')) 
+S4_em_raw_etended <- merge(S4_em_corr,S4_em_raw, by = "wavelength", all = T) %>%
+  data.frame() # interpolate out the emvals
+comp_em_constrained <- merge(S4_em_raw,comp_em_spectra, by = "wavelength", all = T) %>%
+  data.frame()
+S4plot_em_dat <- data.frame(as.numeric(S4_em_raw_etended$wavelength),
+                            as.numeric(S4_em_raw_etended$em_corr),
+                            as.numeric(S4_em_raw_etended$em_raw),
+                            as.numeric(comp_em_constrained$em_comp)) %>%
+  'colnames<-'(c('wavelength','em_corr','em_raw','em_comp')) %>%
+  pivot_longer(cols = c(2:4), values_to = 'value') %>%
+  na.omit()
+## Plot!
+S4_em_plot <- plot_spectra_dat(S4plot_em_dat, type = "em", scores = S4_emscores) +
+  theme(axis.text.y = element_blank(),
+        axis.title.y = element_blank())
+
+cowplot::plot_grid(
+  S2_EEMplot,S3_EEMplot,S4_EEMplot,
+  S2_ex_plot,S3_ex_plot,S4_ex_plot,
+  S2_em_plot,S3_em_plot,S4_em_plot,
+  nrow = 3, ncol = 3, align = 'v')
+
+```
+<p style="text-align: center;">
+  <b>Fig. 2.</b> Sample EEMs and spectral comparison plots between modelled L-Trp and Tmax spectra in TRPDS samples 2, 3, and 4. All plots in each column correspond to a single sample. Sample EEMs are displayed in the top row. The centre row shows component-versus-sample excitation comparisons, with sample spectra from the Component Tmax wavelength alongside the associated similarity scores and SSC penalty terms. Spectrum types shown are raw (solid line), corrected (dashed line), modelled component spectra (dotted line), and the mean background (long-dash line, excitation plots only). In the lowermost row are emission spectral comparisons for each sample.
+</p>
+
+Supplementary Figure 3: Amino Acid PARAFAC components 
+
+```{r suppfigure3, echo=FALSE, message=FALSE, results='hide', fig.align = "center", fig.height = 9, fig.width = 11}
+ 
+# Amino acid 2-component model 
+eems2C <- extrpf_eems(pf_bro_4C[[2]]) %>%
+  lapply(interpolate_eem)
+pb2C_C1 <- ggeem2(eems2C[[1]], colpal = viridis(n = 12), bin_vals = 'colpal') +
+  theme_MH_ggeem2(textsize_vsmall) +
+  theme(legend.position = 'none',
+        axis.title.x = element_blank(),
+        axis.text.x = element_blank())
+pb2C_C2 <- ggeem2(eems2C[[2]], colpal = viridis(n = 12), bin_vals = 'colpal') +
+  theme_MH_ggeem2(textsize_vsmall) +
+  theme(legend.position = 'none',
+        axis.title.y = element_blank(),
+        axis.text.y = element_blank(),
+        axis.title.x = element_blank(),
+        axis.text.x = element_blank())
+
+c2m <- cowplot::plot_grid(pb2C_C1,pb2C_C2,
+                   nrow = 1, ncol = 4, align = 'h',
+          labels = c('2C C1','2C C2'),
+          label_x = c(0.18,-0.04),
+          label_y = c(0.98,0.98),
+          label_colour = 'white',
+          label_size = textsize_normal,
+          rel_widths = c(1,0.9,0.9,0.9))
+# Amino acid 3-component model 
+eems3C <- extrpf_eems(pf_bro_4C[[3]]) %>%
+  lapply(interpolate_eem)
+pb3C_C1 <- ggeem2(eems3C[[1]], colpal = viridis(n = 12), bin_vals = 'colpal') +
+  theme_MH_ggeem2(textsize_vsmall) +
+  theme(legend.position = 'none',
+        axis.title.x = element_blank(),
+        axis.text.x = element_blank())
+pb3C_C2 <- ggeem2(eems3C[[2]], colpal = viridis(n = 12), bin_vals = 'colpal') +
+  theme_MH_ggeem2(textsize_vsmall) +
+  theme(legend.position = 'none',
+        axis.title.y = element_blank(),
+        axis.text.y = element_blank(),
+        axis.title.x = element_blank(),
+        axis.text.x = element_blank())
+pb3C_C3 <- ggeem2(eems3C[[3]], colpal = viridis(n = 12), bin_vals = 'colpal') +
+  theme_MH_ggeem2(textsize_vsmall) +
+  theme(legend.position = 'none',
+        axis.title.y = element_blank(),
+        axis.text.y = element_blank(),
+        axis.title.x = element_blank(),
+        axis.text.x = element_blank())
+
+C3m <- cowplot::plot_grid(pb3C_C1,pb3C_C2,pb3C_C3, 
+                   nrow = 1, ncol = 4, align = 'h',
+          labels = c('3C C1','3C C2','3C C3'),
+          label_x = c(0.16,-0.04,-0.04),
+          label_y = c(0.98,0.98,0.98),
+          label_colour = 'white',
+          label_size = textsize_normal,
+          rel_widths = c(1,0.9,0.9,0.9))
+# Amino acid 4-component model
+eems4C <- extrpf_eems(pf_bro_4C[[4]]) %>%
+  lapply(interpolate_eem)
+pb4C_C1 <- ggeem2(eems4C[[1]], colpal = viridis(n = 12), bin_vals = 'colpal') +
+  theme_MH_ggeem2(textsize_vsmall) +
+  theme(legend.position = 'none',
+        axis.text.x = element_text(vjust = 0.5))
+pb4C_C2 <- ggeem2(eems4C[[2]],colpal = viridis(n = 12), bin_vals = 'colpal') +
+  theme_MH_ggeem2(textsize_vsmall) +
+  theme(legend.position = 'none',
+        axis.title.y = element_blank(),
+        axis.text.y = element_blank(),
+        axis.text.x = element_text(vjust = 0.5))
+pb4C_C3 <- ggeem2(eems4C[[3]], colpal = viridis(n = 12), bin_vals = 'colpal') +
+  theme_MH_ggeem2(textsize_vsmall) +
+  theme(legend.position = 'none',
+        axis.title.y = element_blank(),
+        axis.text.y = element_blank(),
+        axis.text.x = element_text(vjust = 0.5))
+pb4C_C4 <- ggeem2(eems4C[[4]], colpal = viridis(n = 12), bin_vals = 'colpal') +
+  theme_MH_ggeem2(textsize_vsmall) +
+  theme(legend.position = 'none',
+        axis.title.y = element_blank(),
+        axis.text.y = element_blank(),
+        axis.text.x = element_text(vjust = 0.5))
+
+
+
+
+C4m <- cowplot::plot_grid(pb4C_C1,pb4C_C2,pb4C_C3,pb4C_C4, 
+                   nrow = 1, ncol = 4, align = 'h',
+          labels = c('4C C1','4C C2','4C C3','4C C4'),
+          label_x = c(0.14,-0.04,-0.04, -0.04),
+          label_y = c(0.98,0.98,0.98, 0.98),
+          label_colour = 'white',
+          label_size = textsize_normal,
+          rel_widths = c(1,0.9,0.9,0.9))
+plot_grid(c2m,C3m,C4m, nrow = 3, ncol = 1, align = 'v', rel_heights = c(1,1.1,1.2))
+
+```
+<p style="text-align: center;">
+  <b>Fig. S3</b> Components resolved in PARAFAC models of the BAA data. Top row: an under-specified two-component model, combining the signals of tyrosine and phenylalanine into component 2. Centre row: the ‘correct’ three-component PARAFAC model, with a component for each amino acid signature. Left to right: tryptophan, tyrosine, and phenylalanine. Bottom row: An over-specified four-component model, which decomposes phenylalanine into components 3 and 4.
+</p>
+
+Supplementary Figure 4: Amino acid loadings and three component PARAFAC similarity data 
+
+```{r suppfigure4, echo=FALSE, message=FALSE, results='hide', fig.align = "center", fig.height = 11, fig.width = 14}
+
+bro_3C_fmax <- extrpf_fmax(pf_bro_4C[[3]], eemlist = bro_amino_acids) %>%
+  pivot_longer(cols = c(2:4)) %>%
+  mutate(presence = case_when(
+    (value >= 50) ~ 1,
+    (value < 50) ~ 0
+  ))
+bro_3C_fmax$index <- unlist(lapply(str_split(bro_3C_fmax$sample,"_"),"[[",2)) %>%
+  as.numeric()
+bro_3C_fmax_plot <- ggplot() +
+  geom_bar(data = bro_3C_fmax, aes(x = as.factor(index), y = value, fill = name), position = 'dodge', stat = 'identity', colour = 'black') +
+  scale_shape_manual(values = c(21,16)) +
+  theme_MH(textsize_small) +
+  scale_x_discrete(labels = c("1 | Tryptophan", "2 | Tyrosine", "3 | Phenylalanine", "4 | Mixture 1", "5 | Mixture 2")) +
+  scale_fill_manual(values = grscale_bar(3)) +
+  guides(shape = 'none') +
+  scale_y_continuous(expand = c(0,0), limits = c(0,1000)) +
+  theme(legend.title = element_blank(),
+        legend.position = c(0.9,0.8),
+        plot.margin = margin(14,7,7,7)) +
+  labs(x = 'Sample', y = 'Loading (arb. units)')
+
+
+
+# Three-component model
+bro_3C_PESSC <- bro_all_PESSC[[3]]
+
+## Colpal
+gg_color_hue <- function(n) {
+  hues = seq(15, 375, length = n + 1)
+  hcl(h = hues, l = 65, c = 100)[1:n]
+}
+n = 3
+#cols = gg_color_hue(n)
+cols = c("black","black","black")
+## Plots (draft)
+# 1) Fmax
+## Component 1 scores
+C1_dat <- bro_3C_PESSC[[1]]
+C1_dat$index <- unlist(lapply(str_split(C1_dat$sample,"_"),"[[",2)) %>%
+  as.numeric()
+C1_dat$presence <- as.factor(c(1,0,0,1,1))
+C1_exdat_forplot <- C1_dat %>%
+  select(excitation_tcc,excitation_ssc,index, presence) %>%
+  pivot_longer(cols = c(1,2))
+C1_emdat_forplot <- C1_dat %>%
+  select(emission_tcc,emission_ssc,index, presence) %>%
+  pivot_longer(cols = c(1,2))
+C1_comdat_forplot <- C1_dat %>%
+  select(mTCC,mSSC, index, presence) %>%
+  pivot_longer(cols = c(1,2))
+# C1 Ex
+C1_ex_SSA <-  ggplot() +
+  geom_point(data = C1_exdat_forplot, aes(x = index, y = value, group = presence, shape = presence), colour = cols[1], size = 2) +
+  geom_line(data = C1_exdat_forplot, aes(x = index, y = value, group = name, linetype = name), colour = cols[1]) +
+  geom_hline(yintercept = 0.95, linetype = 'dashed') +
+  scale_y_continuous(limits = c(min(C1_exdat_forplot$value),1)) +
+  scale_linetype_manual(values = c('solid','dashed'),labels = c("SSC","TCC")) +
+  scale_shape_manual(values = c(1,16)) +
+  theme_MH(textsize_vsmall) +
+  guides(shape = 'none') +
+  theme(legend.position = c(0.8,0.3),
+        legend.title = element_blank(),
+         axis.title.x = element_blank())+
+  coord_cartesian(ylim = c(0.5,1))+
+   labs(y = 'C1 similarity score')
+ # C1 Em
+ C1_em_SSA <-  ggplot() +
+   geom_point(data = C1_emdat_forplot, aes(x = index, y = value, group = presence, shape = presence), colour = cols[1], size = 2) +
+   geom_line(data = C1_emdat_forplot, aes(x = index, y = value, group = name, linetype = name), colour = cols[1]) +
+   geom_hline(yintercept = 0.95, linetype = 'dashed') +
+   scale_y_continuous(limits = c(min(C1_emdat_forplot$value),1)) +
+   scale_linetype_manual(values = c('solid','dashed'),labels = c("SSC","TCC")) +
+   scale_shape_manual(values = c(1,16)) +
+  theme_MH(textsize_vsmall) +
+   guides(shape = 'none') +
+   theme(legend.position = c(0.8,0.3),
+         legend.title = element_blank(),
+         axis.title.y = element_blank(),
+         axis.title.x = element_blank()) +
+   coord_cartesian(ylim = c(0.5,1))
+ C1_com_SSA <-  ggplot() +
+   geom_point(data = C1_comdat_forplot, aes(x = index, y = value, group = presence, shape = presence), colour = cols[1], size = 2) +
+   geom_line(data = C1_comdat_forplot, aes(x = index, y = value, group = name, linetype = name), colour = cols[1]) +
+   geom_hline(yintercept = 0.95, linetype = 'dashed') +
+   scale_y_continuous(limits = c(min(C1_comdat_forplot$value),1)) +
+   scale_linetype_manual(values = c('solid','dashed'),labels = c("mSSC","mTCC")) +
+   scale_shape_manual(values = c(1,16)) +
+  theme_MH(textsize_vsmall) +
+   guides(shape = 'none') +
+   theme(legend.position = c(0.8,0.3),
+         legend.title = element_blank(),
+         axis.title.y = element_blank(),
+         axis.title.x = element_blank()) +
+   coord_cartesian(ylim = c(0.5,1))
+ 
+ ## Component 2 scores
+ C2_dat <- bro_3C_PESSC[[2]]
+ C2_dat$index <- unlist(lapply(str_split(C2_dat$sample,"_"),"[[",2)) %>%
+   as.numeric()
+ C2_dat$presence <- as.factor(c(0,1,0,1,1))
+ C2_exdat_forplot <- C2_dat %>%
+   select(excitation_tcc,excitation_ssc,index, presence) %>%
+   pivot_longer(cols = c(1,2))
+ C2_emdat_forplot <- C2_dat %>%
+   select(emission_tcc,emission_ssc,index, presence) %>%
+   pivot_longer(cols = c(1,2))
+ C2_comdat_forplot <- C2_dat %>%
+   select(mTCC,mSSC, index, presence) %>%
+   pivot_longer(cols = c(1,2))
+ # C2 Ex
+ C2_ex_SSA <-  ggplot() +
+   geom_point(data = C2_exdat_forplot, aes(x = index, y = value, group = presence, shape = presence), colour = cols[2], size = 2) +
+   geom_line(data = C2_exdat_forplot, aes(x = index, y = value, group = name, linetype = name), colour = cols[2]) +
+   geom_hline(yintercept = 0.95, linetype = 'dashed') +
+   scale_y_continuous(limits = c(min(C2_exdat_forplot$value),1)) +
+   scale_linetype_manual(values = c('solid','dashed'),labels = c("SSC","TCC")) +
+   scale_shape_manual(values = c(1,16)) +
+  theme_MH(textsize_vsmall) +
+   guides(shape = 'none') +
+   theme(legend.position = c(0.8,0.3),
+         legend.title = element_blank(),
+         axis.title.x = element_blank())+
+   coord_cartesian(ylim = c(0.5,1)) +
+   labs(y = 'C2 similarity score')
+ # C2 Em
+ C2_em_SSA <-  ggplot() +
+   geom_point(data = C2_emdat_forplot, aes(x = index, y = value, group = presence, shape = presence), colour = cols[2], size = 2) +
+   geom_line(data = C2_emdat_forplot, aes(x = index, y = value, group = name, linetype = name), colour = cols[2]) +
+   geom_hline(yintercept = 0.95, linetype = 'dashed') +
+   scale_y_continuous(limits = c(min(C2_emdat_forplot$value),1)) +
+   scale_linetype_manual(values = c('solid','dashed'),labels = c("SSC","TCC")) +
+   scale_shape_manual(values = c(1,16)) +
+  theme_MH(textsize_vsmall) +
+   guides(shape = 'none') +
+   theme(legend.position = c(0.8,0.3),
+         legend.title = element_blank(),
+         axis.title.y = element_blank(),
+         axis.title.x = element_blank()) +
+   coord_cartesian(ylim = c(0.5,1))
+ C2_com_SSA <-  ggplot() +
+   geom_point(data = C2_comdat_forplot, aes(x = index, y = value, group = presence, shape = presence), colour = cols[2], size = 2) +
+   geom_line(data = C2_comdat_forplot, aes(x = index, y = value, group = name, linetype = name), colour = cols[2]) +
+   geom_hline(yintercept = 0.95, linetype = 'dashed') +
+   scale_y_continuous(limits = c(min(C2_comdat_forplot$value),1)) +
+   scale_linetype_manual(values = c('solid','dashed'),labels = c("mSSC","mTCC")) +
+   scale_shape_manual(values = c(1,16)) +
+  theme_MH(textsize_vsmall) +
+   guides(shape = 'none') +
+   theme(legend.position = c(0.8,0.3),
+         legend.title = element_blank(),
+         axis.title.y = element_blank(),
+         axis.title.x = element_blank()) +
+   coord_cartesian(ylim = c(0.5,1))
+ 
+ ## Component 3 scores
+ C3_dat <- bro_3C_PESSC[[3]]
+ C3_dat$index <- unlist(lapply(str_split(C3_dat$sample,"_"),"[[",2)) %>%
+   as.numeric()
+ C3_dat$presence <- as.factor(c(0,0,1,1,1))
+ C3_exdat_forplot <- C3_dat %>%
+   select(excitation_tcc,excitation_ssc,index, presence) %>%
+   pivot_longer(cols = c(1,2))
+ C3_emdat_forplot <- C3_dat %>%
+   select(emission_tcc,emission_ssc,index, presence) %>%
+   pivot_longer(cols = c(1,2))
+ C3_comdat_forplot <- C3_dat %>%
+   select(mTCC, mSSC, index, presence) %>%
+   pivot_longer(cols = c(1,2))
+ # C3 Ex
+ C3_ex_SSA <-  ggplot() +
+   geom_point(data = C3_exdat_forplot, aes(x = index, y = value, group = presence, shape = presence), colour = cols[3], size = 2) +
+   geom_line(data = C3_exdat_forplot, aes(x = index, y = value, group = name, linetype = name), colour = cols[3]) +
+   geom_hline(yintercept = 0.95, linetype = 'dashed') +
+   scale_y_continuous(limits = c(min(C3_exdat_forplot$value),1)) +
+   scale_linetype_manual(values = c('solid','dashed'),labels = c("SSC","TCC")) +
+   scale_shape_manual(values = c(1,16)) +
+  theme_MH(textsize_vsmall) +
+   guides(shape = 'none') +
+   theme(legend.position = c(0.8,0.3),
+         legend.title = element_blank())+
+   coord_cartesian(ylim = c(0.5,1)) +
+   labs(x = 'Sample', y = 'C3 similarity score')
+ # C3 Em
+ C3_em_SSA <-  ggplot() +
+   geom_point(data = C3_emdat_forplot, aes(x = index, y = value, group = presence, shape = presence), colour = cols[3], size = 2) +
+   geom_line(data = C3_emdat_forplot, aes(x = index, y = value, group = name, linetype = name), colour = cols[3]) +
+   geom_hline(yintercept = 0.95, linetype = 'dashed') +
+   scale_y_continuous(limits = c(min(C3_emdat_forplot$value),1)) +
+   scale_linetype_manual(values = c('solid','dashed'),labels = c("SSC","TCC")) +
+   scale_shape_manual(values = c(1,16)) +
+  theme_MH(textsize_vsmall) +
+   guides(shape = 'none') +
+   theme(legend.position = c(0.8,0.3),
+         legend.title = element_blank(),
+         axis.title.y = element_blank()) +
+   coord_cartesian(ylim = c(0.5,1)) +
+   labs(x = 'Sample')
+C3_com_SSA <-  ggplot() + 
+   geom_point(data = C3_comdat_forplot, aes(x = index, y = value, group = presence, shape = presence), colour = cols[3], size = 2) +
+   geom_line(data = C3_comdat_forplot, aes(x = index, y = value, group = name, linetype = name), colour = cols[3]) + 
+   geom_hline(yintercept = 0.95, linetype = 'dashed') + 
+   scale_y_continuous(limits = c(min(C3_comdat_forplot$value),1)) + 
+   scale_linetype_manual(values = c('solid','dashed'),labels = c("mSSC","mTCC")) + 
+   scale_shape_manual(values = c(1,16)) + 
+  theme_MH(textsize_vsmall) +
+   guides(shape = 'none') + 
+   theme(legend.position = c(0.8,0.3),
+         legend.title = element_blank(),
+         axis.title.y = element_blank()) + 
+   coord_cartesian(ylim = c(0.5,1)) + 
+   labs(x = 'Sample')
+# Combined plot
+tt <- cowplot::plot_grid(
+  C1_ex_SSA, C1_em_SSA, C1_com_SSA,
+  C2_ex_SSA, C2_em_SSA, C2_com_SSA,
+  C3_ex_SSA, C3_em_SSA, C3_com_SSA,
+  ncol = 3, nrow = 3,
+  labels = c('C1 (ex)','C1 (em)','C1 (comb.)*',
+             'C2 (ex)','C2 (em)','C2 (comb.)*',
+             'C3 (ex)','C3 (em)','C3 (comb.)*'),
+  label_x = c(0.12,0.05,0.02,
+              0.12,0.05,0.02,
+              0.12,0.05,0.02),
+  label_y = c(0.27,0.27, 0.27,
+              0.27,0.27, 0.27,
+              0.39,0.39, 0.39),
+  label_colour = 'black',
+  label_size = 12
+)
+
+plot_grid(bro_3C_fmax_plot,
+          tt, nrow = 2, ncol = 1, rel_heights = c(1,3))
+
+
+```
+<p style="text-align: center;">
+  <b>Fig. S4</b> Similarity results for the ‘correct’ three-component BAA PARAFAC model. Top row: Per-sample scaled a-mode loadings of each component (intensity or fmax). The lower grid plots contain the per-sample spectral similarity results for each component, with (left to right) excitation, emission and modified (combined) similarity scores. Solid points indicate samples where the amino acid corresponding to that component is present in the sample, and hollow points samples where it is absent. The horizontal dashed line marks the ‘high’ similarity threshold applied here to determine high similarity between spectra (0.95). Missing combined scores (*) are the result of negative values in one or both constituent SSC and TCC scores.
+</p>
+
+Figure 3: Amino acid under-specified 2C PARAFAC similarity score plots 
+
+```{r figure3, echo=FALSE, message=FALSE, results='hide', fig.align = "center", fig.height = 4, fig.width = 14}
+
+# Ok, three plots here. First the C2 combined mSSC scores versus loading
+bro_2C_PESSC <- bro_all_PESSC[[2]]
+
+## Component 2
+C2_ldat <- bro_2C_PESSC[[2]]
+C2_ldat$index <- unlist(lapply(str_split(C2_ldat$sample,"_"),"[[",2)) %>%
+  as.numeric()
+C2_ldat$fmax <- extrpf_fmax(pf_bro_4C[[2]], eemlist = bro_amino_acids)$Comp.2
+C2_ldat$presence <- as.factor(c(0,1,1,1,1))
+C2_comdat_forplot <- C2_ldat %>%
+  select(mSSC, fmax, index, presence) 
+cols <- rep('black',3)
+# outside axis code provided by DatamineR https://stackoverflow.com/questions/28415457/r-ggplot2-add-arrow-if-geom-errorbar-outside-limits
+C2ylimval <- round_any_m(max(extrpf_fmax(pf_bro_4C[[2]], eemlist = bro_amino_acids)$Comp.2),100)
+
+# C2 combined loadscatter
+C2_2C_com_loadscatter <-  ggplot() +
+  geom_point(data = C2_comdat_forplot, aes(x = mSSC, y = fmax, group = presence, shape = presence), colour = cols[1], size = 2) +
+  geom_vline(xintercept = 0.95, linetype = 'dashed') +
+  # geom_hline(yintercept = max(C2_comdat_forplot$fmax)*0.15, linetype = 'dashed') +
+  #geom_segment(aes(x = -0.15, xend = -0.25, y = 0, yend = 0), arrow = arrow(length = unit(0.2, "cm"))) +
+  #annotate('text', x = -0.10, y = 0.05, label = "S1", size = 9/.pt) +
+  scale_y_continuous(limits = c(0, C2ylimval), breaks = seq(0,C2ylimval,200)) +
+  scale_x_continuous(limits = c(-0.25, 1), breaks = seq(0.25,1,0.25)) +
+  scale_linetype_manual(values = c('solid','dashed'),labels = c("SSC","TCC")) +
+  scale_shape_manual(values = c(1,16)) +
+  labs(x = "mSSC", y = "Loading (arbitrary units)") +
+  theme_MH(textsize_small) +
+  guides(shape = 'none') +
+  theme(legend.position = c(0.8,0.3),
+        legend.title = element_blank()) +
+  geom_text(data = C2_comdat_forplot, aes(x = mSSC, y = fmax, label = paste0("S",index)),
+            size = 9/.pt, hjust = -0.2, vjust = -0.4) +
+  # geom_text(aes(-0.1,max(C2_comdat_forplot$fmax)*0.15, label = "15% loading", vjust = -0.2)) +
+  coord_cartesian(xlim = c(0.25,1))
+
+# Next the SSC plots for ex and em of the two components
+
+C2_dat <- bro_2C_PESSC[[2]]
+C2_dat$index <- unlist(lapply(str_split(C2_dat$sample,"_"),"[[",2)) %>%
+  as.numeric()
+C2_dat$presence <- as.factor(c(0,1,1,1,1))
+C2_ex_terms_forplot <- C2_dat %>%
+  select(excitation_tcc, excitation_ssc, excitation_alpha, excitation_beta, index, presence) %>%
+  pivot_longer(cols = c(1:4))
+C2_em_terms_forplot <- C2_dat %>%
+  select(emission_tcc, emission_ssc, emission_alpha, emission_beta, index, presence) %>%
+  pivot_longer(cols = c(1:4))
+
+# plots
+C2_2C_ex_terms <-  ggplot() +
+  geom_point(data = C2_ex_terms_forplot, aes(x = index, y = value, group = presence, shape = presence), colour = cols[2], size = 2) +
+  geom_line(data = C2_ex_terms_forplot, aes(x = index, y = value, group = as.factor(name), linetype = as.factor(name)), colour = cols[2]) +
+  geom_hline(yintercept = 0.95, linetype = 'dashed') +
+  scale_y_continuous(limits = c(-2,1)) +
+  scale_linetype_manual(breaks = c("excitation_tcc","excitation_ssc","excitation_alpha","excitation_beta"),
+                        values = c('dashed','solid','dotted','dotdash'),
+                        labels = c("TCC","SSC","alpha","beta")) +
+  scale_shape_manual(values = c(1,16)) +
+  labs(y = "Excitation score", x = "Sample") +
+  theme_MH(textsize_small) +
+  guides(shape = 'none') +
+  theme(legend.position = 'none',
+        legend.title = element_blank()) +
+  coord_cartesian(ylim = c(0,1))
+
+C2_2C_em_terms <-  ggplot() +
+  geom_point(data = C2_em_terms_forplot, aes(x = index, y = value, group = presence, shape = presence), colour = cols[2], size = 2) +
+  geom_line(data = C2_em_terms_forplot, aes(x = index, y = value, group = as.factor(name), linetype = as.factor(name)), colour = cols[2]) +
+  geom_hline(yintercept = 0.95, linetype = 'dashed') +
+  scale_y_continuous(limits = c(min(C2_em_terms_forplot$value),1)) +
+  scale_linetype_manual(breaks = c("emission_tcc","emission_ssc","emission_alpha","emission_beta"),
+                        values = c('dashed','solid','dotted','dotdash'), 
+                        labels = c("TCC","SSC","alpha","beta")) +
+  scale_shape_manual(values = c(1,16)) +
+  labs(y = "Emission score", x = "Sample") +
+  theme_MH(textsize_small) +
+  guides(shape = 'none') +
+  theme(legend.position = c(0.65,0.4),
+        legend.title = element_blank(),
+        legend.text = element_text(size = textsize_small)) +
+  coord_cartesian(ylim = c(0,1))
+
+cowplot::plot_grid(
+  C2_2C_com_loadscatter, C2_2C_ex_terms, C2_2C_em_terms,
+  ncol = 3, nrow = 1,
+  labels = c('A', 'B', 'C'),
+  label_x = c(0.22,0.23,0.23),
+  label_y = c(1,1,1),
+  label_colour = 'black',
+  label_size = textsize_normal,
+  rel_widths = c(1,1,1)
+)
+
+```
+<p style="text-align: center;">
+  <b>Fig. 7</b> Similarity scores for the homogenised (Tyr and Phe) component 2 from the under-fitted two-component BAA PARAFAC model. (A) Modified SSC scores versus loading. Sample 1 is missing due to negative constituent scores. (B) Component 2 TCC, SSC, and SSC penalty term scores for excitation spectra. (C) as in (B), but for emission spectra. 
+</p>
+
+Figure 4: Assessing the relative fit of TRP between 2C and 3C models 
+
+```{r figure4, echo=FALSE, message=FALSE, results='hide', fig.align = "center", fig.height = 6, fig.width = 8}
+
+# First thing to show is the relative performance of the 3-component TRP and 2-component TRP.
+# i.e. Did the change in the resolution of the tyr and phe comps alter the fit of the TRP comp!
+bro_2C_PESSC <- bro_all_PESSC[[2]]
+bro_3C_PESSC <- bro_all_PESSC[[3]]
+
+# Prepare data
+dat2C <- bro_2C_PESSC[[1]] %>%
+  dplyr::select(excitation_ssc, emission_ssc, mSSC, sample) %>%
+  pivot_longer(cols = c(1:3), values_to = 'C1_2C')
+dat3C <- bro_3C_PESSC[[1]] %>%
+  dplyr::select(excitation_ssc, emission_ssc, mSSC, sample) %>%
+  pivot_longer(cols = c(1:3), values_to = 'C1_3C')
+dat <- dat2C %>%
+  mutate(C1_3C = dat3C$C1_3C)  %>%
+  dplyr::filter((sample != 'sample_2') & (sample != 'sample_3')) %>%
+  mutate(across(where(is.double), as.numeric))
+# Colours
+cols = c('black','black')
+## vlines
+linefits <- data.frame(x = c(0.95, 0.95, 1.001),
+                       y = c(1.001, 0.95, 0.95))
+# Plot
+p1 <- ggplot(data = dat, aes(x = C1_2C, y = C1_3C)) +
+  # geom_vline(xintercept = 0.95, linetype = 'solid', colour = 'grey70', alpha = 0.5, size = 1) +
+  # geom_hline(yintercept = 0.95, linetype = 'solid', colour = 'grey70', alpha = 0.5, size = 1) +
+  # annotate(geom = 'rect', xmin = 0.95, xmax = 1.001, ymin = 0.95, ymax = 1.001) +
+  geom_line(data = linefits, aes(x = x, y = y), linetype = 'solid', colour = 'grey70', alpha = 0.5, size = 1) +
+  geom_point(aes(shape = name), colour = cols[2], size = 2, stroke = 1.5) +
+  geom_line(aes(group = sample, linetype = sample), colour = cols[2], size = 1) +
+  # geom_text(data = sample_labels, aes(x = x, y = y, label = lbl)) +
+  scale_x_continuous(expand = c(0,0), limits = c(0.88,1.001), breaks = seq(0.88,1,0.02)) +
+  scale_y_continuous(expand = c(0,0), limits = c(0.88,1.001), breaks = seq(0.88,1,0.02)) +
+  scale_shape_manual(labels = c('Emission SSC', 'Excitation SSC', 'Modified SSC'),
+                     values = c(4,1,13)) +
+  scale_linetype_manual(labels = c('Sample 1 (Pure Trp)','Sample 4 (Mix)', 'Sample 5 (Mix)'),
+                        values = c('solid','longdash','dotted')) +
+  labs(x = "2-Component Model C1 SSC", y = "3-Component Model C1 SSC") +
+  theme_MH(textsize_small) +
+  theme(legend.box = 'horizontal',
+        legend.position = c(0.075,0.2),
+        legend.title = element_blank(),
+        legend.text = element_text(size = textsize_small)) #+
+ # coord_cartesian(ylim = c(0.85,1.001), xlim = c(0.85,1.001))
+p2 <- ggMarginal(p1, linetype = "solid", colour = "black")
+p2
+```
+<p style="text-align: center;">
+  <b>Fig. 8</b> A component-versus-sample similarity comparison between the modelled tryptophan components in the two and three-component BAA PARAFAC models for samples containing tryptophan (samples 1, 4 and 5). Lines link scores from the same sample, and point shapes denote the score types. Points closer to the plot diagonal indicate higher agreement between per-sample similarity of the components. The ‘box’ in the North-East corner marks the 0.95 score threshold. 
+</p>
+

@@ -1,0 +1,25 @@
+L-Tryptophan dilution series data included with CS3 Manuscript
+
+Measurements by Matthew Harris (matthew.harris@unsw.edu.au), performed on 13/05/2022
+
+Data produced originally for Matt's PhD thesis to determine standard sensitivity thresholds (SNR, detection limits, etc) for various Aqualog 
+instrument configurations. Various series were conducted, but only "ARC1" is included in the manuscript as it best aligns with
+existing standard practice for the Horiba Aqualog in water quality applications (see the USGS OFR Hansen et al., 2018 for a good example). 
+
+Dilution method
+- Solid (powder form) L-Tryptophan was purchased from Sigma-Aldrich. 
+- A dilution series was prepared from an initial stock preparation of 1ppm, with subsequent dilutions at order-of-magnitude (10%) steps down to 1ppt using a sterile polyethylene transfer pipette. 
+- Solutions were mixed inside pre-fired bosorilicate glass beakers (450C/5h). 
+- Equilibration time for each solution was approximately 10 minutes, except for the stock solution which prepared the previous day and left overnight at 5C.
+
+Instrument settings
+CCD Gain: Medium
+Accumulations: 1
+Emission pixels: 2
+Integration time: 1 second
+WL range (ex): 239:498:3 (on the Aqualog this is what you get when you select 240 to 500 in 3 nm increments in the instrument software)
+WL range (em): 250:800:2px (exact pixel nm steps vary across the length of the CCD detector as is typicaly for the Aqualog)
+
+
+
+
