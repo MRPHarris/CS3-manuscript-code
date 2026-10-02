@@ -10,7 +10,7 @@ Render this file in Rstudio to produce a word document containing all figures fo
 
 All figures are subsequently resized within MS word to match the dimensions listed in their notebook chunks.
 
-```{r setup, echo = FALSE, messages = FALSE, results = 'hide'}
+```{r setup, echo = FALSE, messages = FALSE, results = 'hide', include = FALSE}
 ## SETUP CHUNK
 
 ##### Packages and dependencies #####
@@ -33,6 +33,7 @@ All figures are subsequently resized within MS word to match the dimensions list
 
 ## Just install line (unhash at first use)
 # pak::pak("MRPHarris/eemUtils")
+# knitr::opts_chunk$set(dev = "ragg_png") # ragg respects whitespace in output image axis labels. 
 
 ## Load all required packages
 library(pacman)
@@ -51,10 +52,14 @@ img_dir_prelim <- paste0(proj_dir,"images/")
 PARAFAC_dir <- paste0(data_dir,"PARAFAC data files/")
 CS3_dir <- paste0(data_dir,"CS3 data files/")
 
-# Aqualog Responsivity curve for TRP dilution data
+# Aqualog Responsivity curve (referred to as "TRPDS" in the manuscript)
 ARC_dir <- paste0(data_dir,"Aqualog responsivity curve/")
 ARC_SQ_dir <- paste0(ARC_dir,"Sample Queue Processing/")
 ARC_PARAFAC_dir <- paste0(ARC_dir,"PARAFAC/")
+
+# Port Survey datasets
+PS_data_dir <- "F:/mh-work-live/projects-external/dreem-port-survey-data/"
+PS_data_dir_processed <- "F:/mh-work-live/projects-external/dreem-port-survey-data/data-processed/"
 
 ## Set chunk options
 # knitr::opts_chunk$set(fig.align = 'center')
@@ -109,6 +114,31 @@ ARC1_PESSC_RU <- readRDS(file = paste0(CS3_dir,"ARC1_PESSC_RU.rds")) %>%
 ARC1_PESSC_combscores_LoQ <- combined_pessc_scores(ARC1_PESSC_RU, LoQ_threshold = T)
 # Without LoQ parsing:
 ARC1_PESSC_combscores <- combined_pessc_scores(ARC1_PESSC_RU, LoQ_threshold = F)
+
+## PS Data
+# EEMs: MaxInt, RU. These are the ones fed to PARAFAC, with outliers excluded.
+PS_eems_RU <- eemR::eem_read(paste0(PS_data_dir_processed, "PS-eems-RU/"), recursive = FALSE, import_function = eem_csv)
+PS_eems_MaxInt <- eemR::eem_read(paste0(PS_data_dir_processed, "PS-eems-MaxInt/"), recursive = FALSE, import_function = eem_csv)
+# Exclude outliers
+toMatch <-  c("d0739sfK","d0740sfK",
+              "d0741sfK","d0742sfK",
+              "d0744sfK","d1344sf",
+              "d1345sf","d1346sf",
+              "d1348sf","d1034sf",
+              "dsgb447wt","dsfb676psp")
+matches <- which(unlist(lapply(PS_eems_MaxInt,"[[",'sample')) %in% unique(grep(paste(toMatch,collapse="|"), 
+                                                                               unlist(lapply(PS_eems_MaxInt,"[[",'sample')), value=TRUE)))
+# Now remove 
+PS_eems_RU_excl <- PS_eems_RU[-c(matches)] %>% 'class<-'(c('eemlist'))
+PS_eems_MaxInt_excl <- normalise_eemlist(PS_eems_RU_excl)
+rm(PS_eems_RU, ps_eems_MaxInt)
+# Models fed normalised EEMs with strict parameterisation and a 25-model convergence mandate.
+# Some additional params included that capture the proportion of the final converged percentage (close to 25) against the total n models, rather
+# than staRdom's presumption of the convergence specification as being the total n models run.
+pf3_nrm_re <- readRDS(file = paste0(PS_data_dir,"PARAFAC/pf3_nrm_re.rds"))
+# matching CS3 data for pf3_nrm_re
+pf3_nrm_CS3_all <- readRDS(file = paste0(PS_data_dir,"CS3/pf3_nrm_re_CS3.rds"))
+
 
 ## Color scale used for EEMs
 # Greyscale
@@ -1827,10 +1857,190 @@ p1 <- ggplot(data = dat, aes(x = C1_2C, y = C1_3C)) +
         legend.title = element_blank(),
         legend.text = element_text(size = textsize_small)) #+
  # coord_cartesian(ylim = c(0.85,1.001), xlim = c(0.85,1.001))
-p2 <- ggMarginal(p1, linetype = "solid", colour = "black")
-p2
+# p2 <- ggMarginal(p1, linetype = "solid", colour = "black")
+p1
 ```
 <p style="text-align: center;">
   <b>Fig. 8</b> A component-versus-sample similarity comparison between the modelled tryptophan components in the two and three-component BAA PARAFAC models for samples containing tryptophan (samples 1, 4 and 5). Lines link scores from the same sample, and point shapes denote the score types. Points closer to the plot diagonal indicate higher agreement between per-sample similarity of the components. The ‘box’ in the North-East corner marks the 0.95 score threshold. 
+</p>
+
+Figure 5: CS3 scores for the Port Survey dataset, one through X component models 
+
+```{r figure5, echo=FALSE, message=FALSE, results='hide', fig.align = "center", fig.height = 12, fig.width = 10, dev = "ragg_png"}
+
+## This figure shows a 'mega stack' of model statistics for the PS dataset, to examine how CS3 behaves alongside existing metrics that can be squeezed out of a PARAFAC model.
+
+# Get intensity values. 
+pf3_nrm_intensity_all <- lapply(pf3_nrm_re, extrpf_loadings_denorm, eemlist = PS_eems_RU_excl)
+
+# Generate CCD values
+pf3_CCD <- Generate_CORCONDIA(pf3_nrm_re, eemlist = PS_eems_MaxInt_excl, verbose = F) %>%
+  'colnames<-'(c('CCD')) %>%
+  mutate(model = seq(1,length(pf3_nrm_re),1))
+
+# Convergence difficulty
+pf3_nrm_re_conv_actual <- lapply(pf3_nrm_re,function(x){x <- x$n_converged_actual/x$total_iterations * 100}) %>% unlist() %>%
+  as.data.frame() %>% 'colnames<-'(c('actual_conv_proportion')) %>%
+  mutate(model = seq(1,8,1))
+
+# Derive per-component summaries in all models
+pf3_nrm_CS3_summary_all <- vector('list', length = length(pf3_nrm_CS3_all))
+for(m in seq_along(pf3_nrm_CS3_summary_all)){
+  pf3_nrm_CS3_summary_all[[m]] <- combined_pessc_scores(pf3_nrm_CS3_all[[m]], 
+                                                        LoQ_threshold = TRUE, 
+                                                        set_threshold_pct = 10,
+                                                        loading_values = pf3_nrm_intensity_all[[m]])
+}
+
+# Make this into a nice big long-format table
+pf3_nrm_CS3_summary_table <- lapply(pf3_nrm_CS3_summary_all, rlist::list.rbind) %>%
+  'names<-'(paste0("Model ",seq(1,8,1))) %>%
+  lapply(., function(x){x <- x %>% rownames_to_column(., "component")}) %>%
+  rlist::list.rbind(.) %>%
+  mutate(model = as.numeric(unlist(lapply(str_split(unlist(lapply(str_split(rownames(.),"[ ]"),"[[",2)),"[.]"),"[[",1)))) %>%
+  mutate(component_num  = as.numeric(unlist(lapply(str_split(component,"[.]"),"[[",2)))) %>%
+  group_by(model) %>%
+  mutate(model_spread = model + (component_num - (length(component_num) + 1)/2) * 0.05) %>% # This adds a predictable jitter to use as x values
+  ungroup()
+
+# means of means
+pf3_mean_means <- pf3_nrm_CS3_summary_table %>%
+  group_by(model) %>%
+  summarise(mean_mean_mSSC = mean(mean_mSSC)) 
+
+# Rsq
+pf3_nrm_Rsq <- lapply(pf3_nrm_re,function(x){x <- x$Rsq}) %>% unlist() %>%
+  as.data.frame() %>% 'colnames<-'(c('Rsq')) %>%
+  mutate(model = seq(1,8,1))
+
+## Big model stack
+
+# rects <- c(0.5,rep(seq(1.5,4.5,1),2),5.5)
+rect_min <-seq(1,8,1) - 0.5
+rect_max <- seq(1,8,1) + 0.5
+cols = c(rep(c("grey60","white"),4))
+gp = c(rep(c("A","B"),4))
+rects <- data.frame(rect_min,rect_max,cols,gp)
+
+# Palette from colorbrewer
+c_cols <- c('#1b9e77','#d95f02','#7570b3','#e7298a','#66a61e','#e6ab02','#a6761d','#666666')
+
+# comb_stack <- ggplot() +
+#   geom_rect(data = rects, aes(xmin = rect_min, xmax = rect_max, ymin = -Inf, ymax = Inf, fill = gp), alpha = 0.2) +
+#   scale_fill_manual(values = rects$cols) +
+#   geom_point(data = pf3_nrm_CS3_summary_table, aes(x = model_spread, y = mean_mSSC, group = component, colour = component), size = 3) +
+#   geom_errorbar(data = pf3_nrm_CS3_summary_table, aes(x = model_spread, ymin = mean_mSSC - sd_mSSC, , ymax = mean_mSSC + sd_mSSC, group = component, colour = component)) +
+#   geom_point(data = pf3_mean_means, aes(x = model, y = mean_mean_mSSC), colour = 'black', fill = 'white', shape = 23, size = 5) +
+#   geom_point(data = pf3_nrm_Rsq, aes(x = model, y = Rsq), colour = 'black', fill = 'red', shape = 21, size = 5) +
+#   scale_colour_manual(values = c_cols) +
+#   scale_x_continuous(expand = c(0,0), limits = c(0.5,8.5), labels = seq(1,8,1), breaks = seq(1,8,1)) +
+#   scale_y_continuous(expand = c(0,0)) +
+#   theme_MH(textsize_small) +
+#   labs(y = "Component mean mSSC",
+#        x = "Model n components") +
+#   coord_cartesian(ylim = c(0.8,1.005))
+# 
+# Rsq_segs <- pf3_nrm_Rsq %>%
+#   mutate(xmin = 0.5, ymin = Rsq, xend = model, yend = Rsq)
+# CCD_segs <- pf3_CCD %>%
+#   mutate(xmin = model, ymin = CCD, xend = 8.5, yend = CCD)
+# conv_segs <- pf3_nrm_re_conv_actual %>%
+#   mutate(xmin = 0.5, ymin = actual_conv_proportion, xend = model, yend = actual_conv_proportion)
+
+Rsq_plot <- ggplot() +
+  geom_hline(yintercept = seq(0.980, 1, 0.005), colour = 'grey60', linetype = 'dashed', alpha = 0.6) +
+  geom_rect(data = rects, aes(xmin = rect_min, xmax = rect_max, ymin = -Inf, ymax = Inf, fill = gp), alpha = 0.2) +
+  # annotate(geom = 'segment', x = Rsq_segs$xmin, y = Rsq_segs$ymin, xend = Rsq_segs$xend, yend = Rsq_segs$yend, colour = 'darkred', alpha = 0.6) +
+  scale_fill_manual(values = rects$cols) +
+  geom_point(data = pf3_nrm_Rsq, aes(x = model, y = Rsq), colour = 'black', fill = 'black', shape = 21, size = 3, stroke = 1) +
+  theme_MH(textsize_small) +
+  scale_x_continuous(expand = c(0,0), limits = c(0.5,8.5), labels = seq(1,8,1), breaks = seq(1,8,1)) +
+  scale_y_continuous(expand = c(0,0), limits = c(0.975,1.005)) + 
+  labs(y = "R<sup>2</sup>") +
+  guides(fill = "none") +
+  coord_cartesian(ylim = c(0.975, 1),
+                  clip = 'off') +
+  theme(plot.margin = margin(0,7,7,7),
+        axis.text.x = element_blank(),
+        axis.title.x = element_blank())
+
+CCD_plot <- ggplot() +
+  geom_hline(yintercept = seq(0, 100, 20), colour = 'grey60', linetype = 'dashed', alpha = 0.6) +
+  geom_rect(data = rects, aes(xmin = rect_min, xmax = rect_max, ymin = -Inf, ymax = Inf, fill = gp), alpha = 0.2) +
+  # annotate(geom = 'segment', x = CCD_segs$xmin, y = CCD_segs$ymin, xend = CCD_segs$xend, yend = CCD_segs$yend, colour = 'darkblue', alpha = 0.6) +
+  scale_fill_manual(values = rects$cols) +
+  geom_point(data = pf3_CCD, aes(x = model, y = CCD), colour = 'black', fill = 'black', shape = 21, size = 3, stroke = 1) +
+  theme_MH(textsize_small) +
+  scale_x_continuous(expand = c(0,0), limits = c(0.5,8.5), labels = seq(1,8,1), breaks = seq(1,8,1)) +
+  scale_y_continuous(expand = c(0,0), limits = c(0,100), breaks = seq(0,100,20), position = 'right') + 
+  labs(y = "Core Consistency (%)") +
+  coord_cartesian(ylim = c(0, 100),
+                  clip = 'off') +
+  guides(fill = "none") +
+  # theme_rem_xaxis +
+  theme(plot.margin = margin(0,7,7,7),
+        axis.text.x = element_blank(),
+        axis.title.x = element_blank())
+
+Conv_plot <- ggplot() +
+  theme_MH(textsize_small) +
+  geom_hline(yintercept = seq(0, 80, 20), colour = 'grey60', linetype = 'dashed', alpha = 0.6) +
+  geom_rect(data = rects, aes(xmin = rect_min, xmax = rect_max, ymin = -Inf, ymax = Inf, fill = gp), alpha = 0.2) +
+  # annotate(geom = 'segment', x = conv_segs$xmin, y = conv_segs$ymin, xend = conv_segs$xend, yend = conv_segs$yend, colour = 'darkorange', alpha = 0.6) +
+  scale_fill_manual(values = rects$cols) +
+  geom_point(data = pf3_nrm_re_conv_actual, aes(x = model, y = actual_conv_proportion), colour = 'black', fill = 'black', shape = 21, size = 3, stroke = 1) +
+  
+  scale_x_continuous(expand = c(0,0), limits = c(0.5,8.5), labels = seq(1,8,1), breaks = seq(1,8,1)) +
+  scale_y_continuous(expand = c(0,0), limits = c(0,100), breaks = seq(0,100,20), position = 'left') + 
+  labs(y = paste0("Proportion of total<br>models converged (%)")) +
+  coord_cartesian(ylim = c(0, 100),
+                  clip = 'off') +
+  guides(fill = "none") +
+  theme(plot.margin = margin(0,7,7,7),
+        axis.text.x = element_blank(),
+        axis.title.x = element_blank())
+  
+PS_CS3_plot <- ggplot() +
+  geom_hline(yintercept = seq(0.8,0.95,0.05), colour = 'grey60', linetype = 'dashed', alpha = 0.6) +
+  geom_rect(data = rects, aes(xmin = rect_min, xmax = rect_max, ymin = -Inf, ymax = Inf, fill = gp), alpha = 0.2) +
+  scale_fill_manual(values = rects$cols) +
+  geom_point(data = pf3_nrm_CS3_summary_table, aes(x = model_spread, y = mean_mSSC, group = component, colour = component), size = 3) +
+  geom_errorbar(data = pf3_nrm_CS3_summary_table, aes(x = model_spread, ymin = mean_mSSC - sd_mSSC, , ymax = mean_mSSC + sd_mSSC, group = component, colour = component)) +
+  geom_point(data = pf3_mean_means, aes(x = model, y = mean_mean_mSSC), colour = 'black', fill = 'white', shape = 23, size = 5, stroke = 1.5) +
+  # geom_point(data = pf3_nrm_Rsq, aes(x = model, y = Rsq), colour = 'black', fill = 'red', shape = 21, size = 5) +
+  scale_colour_manual(values = c_cols) +
+  scale_x_continuous(expand = c(0,0), limits = c(0.5,8.5), labels = seq(1,8,1), breaks = seq(1,8,1)) +
+  scale_y_continuous(expand = c(0,0), position = 'right') +
+  theme_MH(textsize_small) +
+  labs(y = "Mean \u2003 \u2003 mSSC",
+       x = "PARAFAC\u2003model\u2003n\u2003components") +
+  # ylab(expression("Component" ~ "Mean" ~ "mSSC")) +
+  guides(fill = "none") +
+  coord_cartesian(ylim = c(0.8,1)) +
+  theme(plot.margin = margin(0,7,7,7)) 
+
+# Get legend 
+PS_CS3_legend <- get_legend(PS_CS3_plot)
+
+PS_CS3_plot_nolegend <- PS_CS3_plot +
+  guides(colour = 'none')
+
+left_main_col <- cowplot::plot_grid(Rsq_plot,
+                                    CCD_plot,
+                                    Conv_plot,
+                                    PS_CS3_plot_nolegend,
+                                    nrow = 4, ncol = 1,
+                                    align = 'v',
+                                    rel_heights = c(0.2,0.2,0.2,0.6))
+left_main_col
+
+# What about different rows?
+# Other things to show:
+# - convergence data, to indicate model 'difficulty' or instability
+
+
+```
+<p style="text-align: center;">
+  <b>Fig. 5</b> Model fit statistics including whole-model and per-component CS3 scores for one through ten component PARAFAC models of the Port Survey dataset. 
 </p>
 
