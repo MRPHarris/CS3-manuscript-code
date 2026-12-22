@@ -4,7 +4,7 @@
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.20725423.svg)](https://doi.org/10.5281/zenodo.20725423)
 
 This repository contains all the required code and data to reproduce the
-analysis & figures in the manuscript submitted to *Methods and
+analysis & figures in the manuscript accepted for publication in IOP *Methods and
 Applications in Fluorescence* titled *CS3: a tool for EEM-PARAFAC
 component specification and superposition in environmental fluorescence
 spectroscopy*.
